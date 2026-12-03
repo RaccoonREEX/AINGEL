@@ -8,6 +8,7 @@ import json
 
 import cv2
 import numpy as np
+from django.conf import settings
 from cryptography.fernet import InvalidToken
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.exceptions import ValidationError
@@ -16,7 +17,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from assistance.scene import normalize_image
 from .crypto import decrypt, encrypt
-from .faces import embeddings, require_enabled
+from .faces import DISABLED, embeddings, recognition_enabled, require_enabled
 from .models import FamilyFace, KnownFace
 from .permissions import access, audit
 
@@ -107,6 +108,8 @@ def frame(upload):
 
 @api_view(["GET", "POST"])
 def people(request, profile_id):
+    if request.method == "POST" and (settings.PRODUCTION or not recognition_enabled()):
+        return Response(DISABLED, status=503)
     profile = access(request.user, profile_id)
     if request.method == "GET":
         return Response([person_data(x) for x in KnownFace.objects.filter(profile=profile).order_by("-is_self", "display_name")])
@@ -168,6 +171,8 @@ def person_detail(request, profile_id, person_id):
 @throttle_classes([ScanRate])
 def scan_check(request, profile_id):
     """One camera frame during a guided scan: is there exactly one clear face, and where is it looking?"""
+    if settings.PRODUCTION or not recognition_enabled():
+        return Response(DISABLED, status=503)
     access(request.user, profile_id)
     image = request.FILES.get("image")
     if not image:
@@ -186,6 +191,8 @@ def scan_check(request, profile_id):
 @api_view(["POST"])
 @throttle_classes([ScanRate])
 def identify_view(request, profile_id):
+    if settings.PRODUCTION or not recognition_enabled():
+        return Response(DISABLED, status=503)
     profile = access(request.user, profile_id)
     image = request.FILES.get("image")
     if not image:

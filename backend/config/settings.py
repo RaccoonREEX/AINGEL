@@ -191,6 +191,11 @@ REST_FRAMEWORK = {
         "vision": "12/min",
         "documents": "60/min",  # page turns are local; transcription and explanations also count here  # deep vision and its follow-ups (up to three Meta calls each)
         "face": "6/min",
+        "face_scan": "12/min",
+        "tts": "12/min",
+        "pairing": "6/min",
+        "extension": "30/min",
+        "transcribe": "12/min",
         "mfa": "6/min",
         "sign": "30/min",
         "sign_feedback": "30/hour",

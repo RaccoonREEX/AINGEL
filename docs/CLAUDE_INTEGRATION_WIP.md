@@ -15,12 +15,17 @@ This is not a release and must not be merged or deployed in its current state.
   implemented and tested. It intentionally leaves live conversation unavailable in production.
 - `care.people.identify` checks the existing global biometric switch before reading templates or running OpenCV.
   The new people endpoints are not wired up. Their full consent/revocation design is still required.
+- REST Gemini and ElevenLabs are also blocked at the provider boundary in production; ElevenLabs is not
+  advertised as configured. New facial capture views reject production requests before handling images even if
+  the biometric switch is mistakenly enabled. These guards are intentionally stricter than the finished design.
+- Each Gemini HTTP retry reserves a separate call, and new endpoint throttle scopes now have configured rates.
 - `assistance.test_integration_guards` verifies these two fail-closed behaviors.
 
 ## Verification performed
 
 - `manage.py makemigrations --check --dry-run`: passed on the local development environment.
 - `manage.py test assistance.test_integration_guards`: 2 passed.
+- Provider/face guard and Gemini client/fallback checks after hardening: 14 passed.
 - `npm run build`: passed after restoring the missing MediaPipe dependency; bundle-size warnings remain.
 - The nine existing web script checks passed. Initially the sign-registry check failed because Claude's
   hand-rotation change altered the animation fingerprints. The previously shipped rotation was restored,

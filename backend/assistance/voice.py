@@ -5,6 +5,7 @@ import os
 import re
 
 import httpx
+from django.conf import settings
 from django.http import HttpResponse
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
@@ -20,7 +21,8 @@ class VoiceRate(UserRateThrottle):
 
 
 def voice_configured():
-    return bool(os.environ.get("ELEVENLABS_API_KEY", "").strip() and os.environ.get("ELEVENLABS_VOICE_ID", "").strip())
+    # Provider-specific consent and spending controls are not integrated yet.
+    return not settings.PRODUCTION and bool(os.environ.get("ELEVENLABS_API_KEY", "").strip() and os.environ.get("ELEVENLABS_VOICE_ID", "").strip())
 
 
 def spoken(text, locale):
@@ -52,6 +54,8 @@ class VoiceUnavailable(Exception):
 
 def synthesize(text, locale):
     """MP3 bytes of [text] in AINGEL's ElevenLabs voice."""
+    if settings.PRODUCTION:
+        raise VoiceUnavailable("voice_unavailable_pending_privacy_review")
     voice = os.environ["ELEVENLABS_VOICE_ID"].strip()
     model = os.environ.get("ELEVENLABS_MODEL", "").strip() or "eleven_flash_v2_5"
     try:

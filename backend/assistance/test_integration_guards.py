@@ -2,16 +2,52 @@
 
 import asyncio
 from unittest.mock import patch
+import httpx
 
 from channels.testing import WebsocketCommunicator
 from django.test import SimpleTestCase, override_settings
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from assistance.live import LiveConsumer
+from assistance.gemini import AIUnavailable, generate
+from assistance.meta_quota import MetaQuotaError
+from assistance.voice import VoiceUnavailable, synthesize, voice_configured
 from care.faces import FaceRecognitionDisabled
-from care.people import identify
+from care.people import identify, identify_view, people, scan_check
 
 
 class IntegrationGuardTests(SimpleTestCase):
+    @override_settings(PRODUCTION=True)
+    @patch.dict("os.environ", {"ELEVENLABS_API_KEY": "synthetic-key", "ELEVENLABS_VOICE_ID": "synthetic-id"})
+    def test_elevenlabs_is_not_advertised_or_contacted_in_production(self):
+        with patch("assistance.voice.httpx.Client") as client:
+            self.assertFalse(voice_configured())
+            with self.assertRaises(VoiceUnavailable):
+                synthesize("synthetic", "es-EC")
+            client.assert_not_called()
+
+    @override_settings(PRODUCTION=True)
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-key"})
+    def test_gemini_rest_is_blocked_before_network_in_production(self):
+        with patch("assistance.gemini.httpx.Client") as client:
+            with self.assertRaisesMessage(AIUnavailable, "gemini_unavailable_pending_privacy_review"):
+                generate("synthetic", ["synthetic"])
+            client.assert_not_called()
+
+    @override_settings(PRODUCTION=False)
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "synthetic-key", "GEMINI_FALLBACK_MODEL": "off"})
+    def test_retry_requires_a_second_quota_reservation(self):
+        response = httpx.Response(503, request=httpx.Request("POST", "https://example.test"))
+        with patch("assistance.gemini.httpx.Client") as client, \
+             patch("assistance.gemini.time.sleep"), \
+             patch("assistance.gemini.reserve_meta_call", side_effect=[None, MetaQuotaError("quota")]) as reserve:
+            post = client.return_value.__enter__.return_value.post
+            post.return_value = response
+            with self.assertRaisesMessage(AIUnavailable, "quota"):
+                generate("synthetic", ["synthetic"])
+            self.assertEqual(reserve.call_count, 2)
+            self.assertEqual(post.call_count, 1)
+
     @override_settings(PRODUCTION=True)
     def test_live_websocket_is_closed_before_upstream_connect_in_production(self):
         async def check():
@@ -31,3 +67,18 @@ class IntegrationGuardTests(SimpleTestCase):
                 identify(object(), b"synthetic")
             candidates.assert_not_called()
             embeddings.assert_not_called()
+
+    @override_settings(PRODUCTION=True)
+    @patch.dict("os.environ", {"AINGEL_FACE_RECOGNITION_ENABLED": "1"})
+    def test_new_face_capture_views_remain_closed_even_if_switch_is_enabled(self):
+        factory = APIRequestFactory()
+        user = type("User", (), {"is_authenticated": True, "is_active": True, "pk": 42})()
+        with patch("care.people.embeddings") as embeddings, patch("care.people.access") as access:
+            for view in (people, scan_check, identify_view):
+                request = factory.post("/", {}, format="multipart")
+                force_authenticate(request, user=user)
+                response = view(request, profile_id="synthetic")
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.data, {"error": "face_recognition_disabled"})
+            embeddings.assert_not_called()
+            access.assert_not_called()

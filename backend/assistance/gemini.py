@@ -8,6 +8,7 @@ import re
 import time
 
 import httpx
+from django.conf import settings
 
 from .meta_quota import MetaQuotaError, reserve_meta_call
 
@@ -69,6 +70,11 @@ def generate(instructions, parts, max_output_tokens=800, web_search=False, funct
     history: [{"role": "user"|"assistant", "text": str}] previous turns.
     functions: {name: (description, json schema)}; the first call comes back as action.
     """
+    # Gemini's purposes, revocation and monetary accounting are not yet integrated
+    # with the production consent policy. Guard the provider itself as well as its
+    # routes so a newly wired endpoint cannot bypass the release block.
+    if settings.PRODUCTION:
+        raise AIUnavailable("gemini_unavailable_pending_privacy_review")
     key = api_key()
     if not key:
         raise AIUnavailable("ai_not_configured")
@@ -94,10 +100,6 @@ def generate(instructions, parts, max_output_tokens=800, web_search=False, funct
         tools.append({"functionDeclarations": declarations})
     if web_search:
         tools.append({"google_search": {}})
-    try:
-        reserve_meta_call()
-    except MetaQuotaError as error:
-        raise AIUnavailable(str(error)) from None
     started = time.monotonic()
     data = None
     # Some models refuse search + functions together: retry once with functions only.
@@ -110,7 +112,13 @@ def generate(instructions, parts, max_output_tokens=800, web_search=False, funct
                     payload["tools"] = attempt
                 if "2.5" not in model and "thinkingConfig" in config:
                     payload["generationConfig"] = {k: v for k, v in config.items() if k != "thinkingConfig"}
-                send = lambda: client.post(f"{BASE_URL}/{model}:generateContent", headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=payload)  # noqa: E731
+                def send():
+                    # Every retry is a separate provider call and consumes a reservation.
+                    try:
+                        reserve_meta_call()
+                    except MetaQuotaError as error:
+                        raise AIUnavailable(str(error)) from None
+                    return client.post(f"{BASE_URL}/{model}:generateContent", headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=payload)
                 response = send()
                 if response.status_code in (500, 502, 503, 504):
                     # Gemini is briefly overloaded: one more try after a short pause.
