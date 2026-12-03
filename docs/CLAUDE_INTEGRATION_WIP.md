@@ -48,6 +48,14 @@ This is not a release and must not be merged or deployed in its current state.
 - Subsequent targeted Gemini/people/guard run: 36 tests, 8 failures, 15 errors. These cover missing routes,
   incompatible conversation and desktop/browser actions, and tests expecting operation without consent.
   These failures must be resolved without weakening privacy controls.
+- Full run after the provider and extension changes: 415 tests, 8 failures, 15 errors and 7 skips; the same
+  categories remain unresolved. This is not a passing release test.
+- 2026-12-03: a fresh PostgreSQL custom-format backup was created with root-only permissions under
+  `/opt/apps/aingel-private/restore-validation-eay1DogH/postgres.dump`. `pg_restore --exit-on-error` succeeded
+  in a PostgreSQL 16 container on an internal-only network with no published ports and tmpfs storage. Counts of
+  public tables, migration records, users and profiles matched production at verification. The disposable
+  container and network were removed afterward; the backup remains. This checks restoration, not the new
+  migrations or rollback after deploying; repeat a fresh backup immediately before any eventual deployment.
 
 ## Remaining work
 
