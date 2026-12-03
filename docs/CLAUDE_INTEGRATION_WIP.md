@@ -42,6 +42,9 @@ This is not a release and must not be merged or deployed in its current state.
 - Local isolated PostgreSQL 18 on loopback: 13 pairing/grant tests passed, including two simultaneous polls and
   exactly one token delivery. Its disposable test database was destroyed by Django and the isolated server was
   stopped afterward.
+- A second PostgreSQL 18 concurrency test confirmed simultaneous approvals create exactly one grant. The first
+  run encountered local OpenBLAS memory allocation failures; limiting its worker threads and test database memory
+  allowed both PostgreSQL concurrency checks to pass. The synthetic-only server was stopped afterward.
 - Web/extension gloss and grant checks: 11 passed, including refusal before provider access without consent and
   discarding a response when consent is revoked during the request. The extension route is not yet exposed.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is

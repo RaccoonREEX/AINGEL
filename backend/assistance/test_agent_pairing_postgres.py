@@ -15,6 +15,28 @@ from .models import ExtensionGrant
 
 @skipUnlessDBFeature("has_select_for_update")
 class AgentPairingConcurrencyTests(TransactionTestCase):
+    def test_simultaneous_approvals_create_only_one_grant(self):
+        factory = APIRequestFactory()
+        user = get_user_model().objects.create_user("approval-race", password="synthetic-test-password")
+        profile = Profile.objects.create(owner=user, display_name="Synthetic", locale="es-EC")
+        start = pair_start(factory.post("/", {"name": "Synthetic PC"}, format="json")).data
+        barrier = Barrier(2, timeout=10)
+
+        def approve_once():
+            close_old_connections()
+            try:
+                request = APIRequestFactory().post("/", {"code": start["user_code"], "profile": str(profile.pk)}, format="json")
+                force_authenticate(request, user)
+                barrier.wait()
+                return pair_approve(request).status_code
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _: approve_once(), range(2)))
+        self.assertEqual(sorted(outcomes), [200, 409])
+        self.assertEqual(ExtensionGrant.objects.count(), 1)
+
     def test_simultaneous_polls_issue_only_one_token(self):
         factory = APIRequestFactory()
         user = get_user_model().objects.create_user("pair-race", password="synthetic-test-password")
