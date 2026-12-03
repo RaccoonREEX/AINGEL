@@ -37,9 +37,11 @@ This is not a release and must not be merged or deployed in its current state.
   conversation and the new guard tests passed all 65 tests.
 - Extension grant lifecycle and fail-closed guards: 12 tests passed, including revocation, expiry,
   forgery, legacy tokens and loss of profile access; SQLite test database only.
-- Pairing, extension grants and provider/biometric guards: 16 checks passed on SQLite; row-lock concurrency
-  remains to be verified on PostgreSQL before use. New migration `assistance.0004_agentpairing` is not applied
-  in production.
+- Pairing, extension grants and provider/biometric guards: 16 checks passed on SQLite, which cannot validate row
+  locks. New migration `assistance.0004_agentpairing` is not applied in production.
+- Local isolated PostgreSQL 18 on loopback: 13 pairing/grant tests passed, including two simultaneous polls and
+  exactly one token delivery. Its disposable test database was destroyed by Django and the isolated server was
+  stopped afterward. PostgreSQL 16 staging validation and production migration compatibility remain pending.
 - Web/extension gloss and grant checks: 11 passed, including refusal before provider access without consent and
   discarding a response when consent is revoked during the request. The extension route is not yet exposed.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
