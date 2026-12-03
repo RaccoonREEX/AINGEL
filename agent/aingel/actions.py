@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -21,7 +22,6 @@ ACTIONS = [
     "click_on_page", "browser_navigate", "open_app", "window_control", "type_text", "press_keys", "click_on_screen",
     "find_file", "system_control",
 ]
-DANGER = re.compile(r"enviar|send|comprar|buy|pagar|pay|eliminar|delete|borrar|confirm|publicar|post|transferir|suscrib|aceptar|accept|apagar|desinstalar|uninstall", re.I)
 
 
 def plain(text):
@@ -252,15 +252,25 @@ class Runner:
         return self.client.look(jpeg, "screen", focus=focus).get("text") or "No pude leer la pantalla."
 
     def do_click_on_screen(self, target, **_):
+        foreground, _ = win.foreground()
+        if not foreground:
+            return "No hay una ventana enfrente."
         jpeg, scale, (width, height) = screenshot()
         matches = self.client.look(jpeg, target=target).get("matches") or []
         if not matches:
             return f"No encontré «{target}» en la pantalla."
-        box = matches[0]["box_2d"]  # ymin, xmin, ymax, xmax over 0-1000
+        box = matches[0].get("box_2d") if isinstance(matches[0], dict) else None
+        if (not isinstance(box, list) or len(box) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1000 for v in box)
+                or box[0] >= box[2] or box[1] >= box[3]):
+            return "No pude ubicar el elemento con seguridad."
         x = (box[1] + box[3]) / 2000 * width * scale
         y = (box[0] + box[2]) / 2000 * height * scale
-        if DANGER.search(target) and not self.ask(f"¿Presiono «{target}»?"):
+        # Any click could submit or delete something, even when its requested label seems harmless.
+        if not self.ask(f"¿Presiono «{target}»?"):
             return "No lo presioné."
+        if win.foreground()[0] != foreground:
+            return "La ventana cambió; no presioné nada."
         win.click(x, y)
         return f"Listo, presioné «{target}»."
 
@@ -339,7 +349,11 @@ class Runner:
         return "Minimicé la ventana." if command == "minimize" else "Maximicé la ventana."
 
     def do_type_text(self, text, **_):
-        time.sleep(0.2)
+        foreground, _ = win.foreground()
+        if not foreground or not self.ask("¿Escribo el texto en la ventana actual?"):
+            return "No escribí nada."
+        if win.foreground()[0] != foreground:
+            return "La ventana cambió; no escribí nada."
         win.type_text(text)
         return "Escrito."
 
@@ -347,6 +361,11 @@ class Runner:
         parts = keys.lower().split("+")
         if any(p not in win.VK for p in parts):
             return "No conozco esa tecla."
+        foreground, _ = win.foreground()
+        if not foreground or not self.ask(f"¿Presiono {keys} en la ventana actual?"):
+            return "No presioné ninguna tecla."
+        if win.foreground()[0] != foreground:
+            return "La ventana cambió; no presioné ninguna tecla."
         win.press(*parts)
         return "Hecho."
 

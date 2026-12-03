@@ -72,6 +72,11 @@ This is not a release and must not be merged or deployed in its current state.
   concurrent single-use polling. The test database container and internal network were stopped and removed; the
   checkout under `/opt/apps/aingel-private/claude-validation-20261203` is separate from production. No production
   data were used. This does not by itself prove rollback compatibility with the currently deployed application.
+- The new Windows agent now confirms each model-directed screen click and keyboard action, validates click boxes,
+  and aborts when the foreground window changes. Four mocked tests passed without touching the real mouse/keyboard.
+  This does not solve capture privacy: unlike the existing Desktop app, the new agent's `ImageGrab` path does not
+  establish its own window-exclusion protection or enforce the full screen-sharing consent flow. Keep its routes
+  and production distribution disabled until that is implemented and verified end to end.
 
 ## Remaining work
 
