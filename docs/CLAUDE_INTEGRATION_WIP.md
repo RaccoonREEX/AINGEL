@@ -19,6 +19,10 @@ This is not a release and must not be merged or deployed in its current state.
   advertised as configured. New facial capture views reject production requests before handling images even if
   the biometric switch is mistakenly enabled. These guards are intentionally stricter than the finished design.
 - Each Gemini HTTP retry reserves a separate call, and new endpoint throttle scopes now have configured rates.
+- Extension/desktop bearer tokens now have database-backed individual grants, expire after 30 days and are
+  rejected immediately after revocation or profile-access removal. The list/revoke view and agent routes are
+  not yet exposed: pairing still needs concurrency/security review, and the extension gloss route currently
+  fails closed until it is reconciled with the consent-aware implementation. Existing older tokens are rejected.
 - `assistance.test_integration_guards` verifies these two fail-closed behaviors.
 
 ## Verification performed
@@ -28,6 +32,8 @@ This is not a release and must not be merged or deployed in its current state.
 - Provider/face guard and Gemini client/fallback checks after hardening: 15 passed.
 - A separate regression run of facial hotfix, account security, consent, Meta access, private media,
   conversation and the new guard tests passed all 65 tests.
+- Extension grant lifecycle and fail-closed guards: 12 tests passed, including revocation, expiry,
+  forgery, legacy tokens and loss of profile access; SQLite test database only.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
   not a device or staging end-to-end test, and the conflicted Claude Android changes are not fully integrated.
 - `npm run build`: passed after restoring the missing MediaPipe dependency; bundle-size warnings remain.

@@ -1,11 +1,13 @@
 """API for the AINGEL browser extension. The person creates a token in the web app (Personalizar) and pastes it in
 the extension; requests carry it as `Authorization: Bearer <token>`. Tokens are signed, carry the profile and last
-180 days. No cookies, so no CSRF; nothing is stored."""
+30 days. No cookies, so no CSRF; only a revocable grant identifier is stored."""
 
 import base64
+from datetime import timedelta
 
-from django.contrib.auth import get_user_model
 from django.core import signing
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import exceptions
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import api_view, authentication_classes, parser_classes, throttle_classes
@@ -15,19 +17,20 @@ from rest_framework.throttling import UserRateThrottle
 
 from care.permissions import access
 
-from .companion import CompanionUnavailable
 from .gemini import AIUnavailable, ai_mode, generate
-from .gloss import MAX_TEXT, clean_vocabulary, gloss_for
+from .gloss import MAX_TEXT, clean_vocabulary
+from .models import ExtensionGrant
 
 SALT = "aingel-extension"
-MAX_AGE = 180 * 24 * 3600
+MAX_AGE = 30 * 24 * 3600
 MAX_AUDIO = 3 * 1024 * 1024
 AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/wav", "audio/mpeg", "audio/mp4", "audio/aac", "audio/flac"}
 PREFIX = "Bearer aingel."
 
 
 def make_token(user, profile):
-    return "aingel." + signing.dumps({"u": user.pk, "p": str(profile.pk)}, salt=SALT, compress=True)
+    grant = ExtensionGrant.objects.create(user=user, profile=profile)
+    return "aingel." + signing.dumps({"u": user.pk, "p": str(profile.pk), "g": str(grant.pk)}, salt=SALT, compress=True)
 
 
 class ExtensionTokenAuthentication(BaseAuthentication):
@@ -39,11 +42,20 @@ class ExtensionTokenAuthentication(BaseAuthentication):
             data = signing.loads(header[len(PREFIX):], salt=SALT, max_age=MAX_AGE)
         except signing.BadSignature:
             raise exceptions.AuthenticationFailed("extension_token_invalid") from None
-        user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-        if not user:
+        if not isinstance(data, dict) or not isinstance(data.get("g"), str):
+            raise exceptions.AuthenticationFailed("extension_token_invalid")
+        try:
+            grant = ExtensionGrant.objects.select_related("user").filter(
+                pk=data["g"], user_id=data.get("u"), profile_id=data.get("p"), revoked_at__isnull=True,
+                user__is_active=True,
+            ).first()
+        except (ValueError, TypeError, DjangoValidationError):
+            grant = None
+        if not grant:
             raise exceptions.AuthenticationFailed("extension_token_invalid")
         request.extension_profile = data.get("p")
-        return (user, None)
+        request.extension_grant = grant
+        return (grant.user, None)
 
     def authenticate_header(self, request):
         return "Bearer"
@@ -67,6 +79,21 @@ def extension_token(request):
     return Response({"token": make_token(request.user, profile), "days": MAX_AGE // 86400})
 
 
+@api_view(["GET", "DELETE"])
+def extension_grants(request):
+    """List the caller's grants or revoke one, without exposing any bearer tokens."""
+    if request.method == "GET":
+        grants = ExtensionGrant.objects.filter(user=request.user, revoked_at__isnull=True,
+                                                created_at__gte=timezone.now() - timedelta(seconds=MAX_AGE)).order_by("-created_at")
+        return Response([{"id": str(g.pk), "profile": str(g.profile_id), "created_at": g.created_at} for g in grants])
+    grant_id = request.data.get("id") if isinstance(request.data, dict) else None
+    try:
+        changed = ExtensionGrant.objects.filter(pk=grant_id, user=request.user, revoked_at__isnull=True).update(revoked_at=timezone.now())
+    except (ValueError, TypeError, DjangoValidationError):
+        changed = 0
+    return Response(status=204 if changed else 404)
+
+
 @api_view(["GET"])
 @authentication_classes([ExtensionTokenAuthentication])
 @throttle_classes([ExtensionRate])
@@ -86,10 +113,9 @@ def ext_gloss(request):
     vocabulary = clean_vocabulary(data.get("vocabulary"))
     if not text or len(text) > MAX_TEXT or vocabulary is None:
         return Response({"error": "gloss_request_invalid"}, status=400)
-    try:
-        return Response(gloss_for(text, vocabulary))
-    except CompanionUnavailable as error:
-        return Response({"error": str(error)}, status=503)
+    # The old extension expected a helper removed by the current consent-aware
+    # implementation. Fail closed until this route is integrated with that flow.
+    return Response({"error": "extension_gloss_unavailable"}, status=503)
 
 
 def transcribe_upload(request, profile):

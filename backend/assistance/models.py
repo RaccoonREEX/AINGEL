@@ -1,5 +1,17 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
+
+
+class ExtensionGrant(models.Model):
+    """Revocable authorization for one extension or desktop agent, never the bearer token."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="extension_grants")
+    profile = models.ForeignKey("care.Profile", on_delete=models.CASCADE, related_name="extension_grants")
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
 
 
 class MetaUsage(models.Model):
