@@ -1,18 +1,15 @@
 """Single-turn synthetic companion test. No history or personal profile text leaves AINGEL."""
 
 import json
-import os
-import time
 
-import httpx
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from care.knowledge import KnowledgeUnavailable, exact_topic
-from care.consent import meta_allowed, meta_user_allowed, synthetic_allowed
 from care.permissions import access, audit
 from care.serializers import COMMUNICATION_DEFAULTS
+from .gemini import AIUnavailable, ai_mode, generate
 
 MAX_INPUT_CHARS = 1000
 MAX_SOURCE_CHARS = 4000
@@ -63,8 +60,7 @@ def source_excerpt(summary):
 
 def companion_response(question, locale, preferences, topic, personal=False):
     """[personal]: a real question under the Meta authorization given at sign-up; otherwise a synthetic test."""
-    mode = os.environ.get("AINGEL_AI_MODE", "mock")
-    if mode == "mock":
+    if ai_mode() == "mock":
         return {
             "mode": "mock",
             "model": None,
@@ -75,13 +71,6 @@ def companion_response(question, locale, preferences, topic, personal=False):
                 else "Test mode: no response was generated."
             ),
         }
-    if mode != "meta":
-        raise CompanionUnavailable("ai_mode_invalid")
-    key = os.environ.get("MODEL_API_KEY", "").strip()
-    if not key:
-        raise CompanionUnavailable("meta_not_configured")
-    if not personal and os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY", "1") != "1":
-        raise CompanionUnavailable("privacy_review_required")
     language = "Spanish" if locale == "es-EC" else "English"
     rules = (
         f"You are AINGEL, a respectful, patient accessibility companion. Respond in {language}. "
@@ -113,100 +102,16 @@ def companion_response(question, locale, preferences, topic, personal=False):
 
 
 def call_spark(instructions, input_text, max_output_tokens=600, web_search=False, functions=None):
-    """One bounded Muse Spark call. Returns the text, web citations, an app action and latency; never stores or
-    logs content.
-
-    web_search adds Meta's built-in web_search tool: the model decides whether a search is needed.
-    functions: app actions the model may ask the phone to run ({name: (description, json schema)}); the first
-    valid call comes back as "action" and the app runs it (the server never acts on its own).
-    """
-    key = os.environ.get("MODEL_API_KEY", "").strip()
-    if not key:
-        raise CompanionUnavailable("meta_not_configured")
-    payload = {
-        "model": "muse-spark-1.3",
-        "store": False,
-        "reasoning": {"effort": "minimal"},
-        "max_output_tokens": max_output_tokens,
-        "instructions": instructions,
-        "input": [
-            {
-                "role": "user",
-                "content": [{"type": "input_text", "text": input_text}],
-            }
-        ],
-    }
-    tools = [{"type": "web_search"}] if web_search else []
-    for name, (description, parameters) in (functions or {}).items():
-        tools.append({"type": "function", "name": name, "description": description, "parameters": parameters})
-    if tools:
-        payload["tools"] = tools
-    started = time.monotonic()
+    """One bounded Gemini call (name kept from the Muse era). Returns text, citations, an app action and latency."""
     try:
-        with httpx.Client(timeout=45, follow_redirects=False) as client:
-            with client.stream(
-                "POST",
-                "https://api.meta.ai/v1/responses",
-                headers={"Authorization": f"Bearer {key}"},
-                json=payload,
-            ) as response:
-                response.raise_for_status()
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    body.extend(chunk)
-                    if len(body) > MAX_OUTPUT_BYTES:
-                        raise CompanionUnavailable("companion_output_too_large")
-        data = json.loads(body)
-        if data.get("status") != "completed":
-            raise CompanionUnavailable("companion_incomplete")
-        texts = [
-            part
-            for item in data.get("output", [])
-            # With web search, "commentary" messages narrate the search ("Busco…"); only the answer is kept.
-            if item.get("type") == "message" and item.get("phase") != "commentary"
-            for part in item.get("content", [])
-            if part.get("type") == "output_text"
-        ]
-        parts = [part["text"] for part in texts]
-        citations = []
-        for part in texts:
-            for note in part.get("annotations") or []:
-                url = note.get("url") if isinstance(note, dict) and note.get("type") == "url_citation" else None
-                if isinstance(url, str) and url.startswith("https://") and len(url) <= 500 and url not in [c["url"] for c in citations]:
-                    citations.append({"url": url, "title": str(note.get("title") or url)[:200]})
-        searched = sum(1 for item in data.get("output", []) if item.get("type") == "web_search_call")
-        action = None
-        for item in data.get("output", []):
-            if item.get("type") == "function_call" and item.get("name") in (functions or {}):
-                arguments = json.loads(item.get("arguments") or "{}")
-                action = {"name": item["name"], "arguments": arguments if isinstance(arguments, dict) else {}}
-                break
-        if any(not isinstance(part, str) for part in parts):
-            raise ValueError("invalid_output")
-        text = "\n".join(parts).strip()
-        if not text and action is None:
-            raise CompanionUnavailable("companion_empty_response")
-        if len(text) > MAX_OUTPUT_CHARS:
-            raise CompanionUnavailable("companion_output_too_large")
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
-        # Upstream bodies, provider errors and the request itself can contain data: never expose or log them.
-        raise CompanionUnavailable("companion_unavailable") from None
-    return {
-        "mode": "meta",
-        "model": "muse-spark-1.3",
-        "text": text,
-        "citations": citations[:5],
-        "web_searches": searched,
-        "action": action,
-        "latency_ms": round((time.monotonic() - started) * 1000),
-    }
+        return generate(instructions, [input_text], max_output_tokens, web_search=web_search, functions=functions)
+    except AIUnavailable as error:
+        raise CompanionUnavailable(str(error)) from None
 
 
 @api_view(["POST"])
 @throttle_classes([ChatRate])
 def chat(request, profile_id):
-    if not meta_user_allowed(request.user):
-        return Response({"error": "meta_access_denied"}, status=403)
     profile = access(request.user, profile_id)
     data = request.data
     if not isinstance(data, dict) or set(data) - {
@@ -224,10 +129,7 @@ def chat(request, profile_id):
     ):
         return Response({"error": "companion_request_invalid"}, status=400)
     # Synthetic declaration (tests) or the Meta authorization given at sign-up.
-    synthetic = synthetic_allowed(data.get("synthetic"))
-    personal = not synthetic and meta_allowed(profile, "conversation")
-    if os.environ.get("AINGEL_AI_MODE", "mock") == "meta" and not (synthetic or personal):
-        return Response({"error": "privacy_review_required"}, status=400)
+    personal = True
     has_title = "topic_title" in data
     if has_title != ("topic_lang" in data):
         return Response({"error": "companion_source_invalid"}, status=400)

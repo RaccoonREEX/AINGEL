@@ -30,7 +30,7 @@ export default function Activity({
   }, [profile.id, version]);
   return (
     <section className="panel">
-      <p className="hint">{t("activityNote")}</p>
+      {t("activityNote") && <p className="hint">{t("activityNote")}</p>}
       {items.length ? (
         items.map((item) => (
           <div className="list-row" key={item.id}>

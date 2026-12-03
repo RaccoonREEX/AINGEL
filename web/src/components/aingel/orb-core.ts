@@ -241,7 +241,9 @@ export class OrbRenderer {
           const ecy = fy + gy + (fe < 0 ? p.asym * fr * 0.035 : -p.asym * fr * 0.02);
           const top = ecy - fh / 2 - p.laugh * fr * 0.03, hl = fh * (1 - 0.2 * p.laugh);
           if (vk > 0.01) {
-            ctx.globalCompositeOperation = "destination-out"; ctx.globalAlpha = vk;
+            // destination-out erases by the source alpha: an opaque fill, or the second eye (which would inherit the
+            // first eye's transparent fill) never opens.
+            ctx.globalCompositeOperation = "destination-out"; ctx.globalAlpha = vk; ctx.fillStyle = "#000";
             roundRect(ctx, ex2, top, fw, hl, fw / 2); ctx.fill();
             ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
           }

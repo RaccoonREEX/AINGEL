@@ -72,9 +72,9 @@ export default function SignClips({
   if (language === "other") return <p>{t("signOtherUnavailable")}</p>;
   return (
     <div aria-live="polite" className="spaced">
-      {state === "idle" && <p>{t("signAwait")}</p>}
+      {null}
       {state === "searching" && <p>{t("signSearching")}</p>}
-      {state === "unavailable" && <p>{t("signClipUnavailable")}</p>}
+      {null}
       {state === "error" && <p role="alert">{t("signClipError")}</p>}
       {state === "available" && text && clip?.key === selectionKey && (
         <>

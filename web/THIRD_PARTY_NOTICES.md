@@ -19,3 +19,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## MediaPipe Tasks Vision (@mediapipe/tasks-vision 0.10.21) and Hand Landmarker model
+
+Copyright 2023 The MediaPipe Authors. Licensed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Used to read fingerspelling from the camera in the browser. The
+WebAssembly files load from jsDelivr and the `hand_landmarker.task` model from Google's MediaPipe model storage.

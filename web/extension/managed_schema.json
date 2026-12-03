@@ -1,0 +1,6 @@
+{
+  "type": "object",
+  "properties": {
+    "server": { "title": "Servidor de AINGEL", "description": "Lo escribe el instalador de AINGEL para Windows.", "type": "string" }
+  }
+}

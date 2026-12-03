@@ -35,9 +35,14 @@ export function shapeToPose(name: string): { id: string; fingers: Fingers } {
   return { id: "2d_" + name, fingers: landmarksToPose(landmarks, { handedness: "Right" }).fingers };
 }
 
-/** 2D yaw → pitch → roll with y down becomes, with y up, Rz(−roll)·Rx(−pitch)·Ry(yaw); returned as XYZ degrees. */
+/**
+ * 2D yaw → pitch → roll (y down) to the rig's wrist rotation (y up), mirrored in depth: the 2D catalogue tips the
+ * fingers away from the viewer, as if the signer looked at their own hands. AINGEL signs TO the viewer, so pitch and
+ * yaw are reflected through the screen plane (same silhouette, fingertips and palm towards the person watching):
+ * Rz(−roll)·Rx(pitch)·Ry(−yaw); returned as XYZ degrees.
+ */
 function rotation(p: Pose): { deg: number[]; q: THREE.Quaternion } {
-  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-p.pitch, p.yaw, -p.roll, "ZXY"));
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.pitch, -p.yaw, -p.roll, "ZXY"));
   const e = new THREE.Euler().setFromQuaternion(q, "XYZ");
   return { deg: [e.x * R2D, e.y * R2D, e.z * R2D].map((v) => Math.round(v * 10) / 10), q };
 }

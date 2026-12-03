@@ -52,5 +52,6 @@ export function useMicrophoneLevel() {
   }, [release]);
 
   useEffect(() => stop, [stop]);
-  return { start, stop, active, error, level };
+  const getStream = useCallback(() => stream.current, []);
+  return { start, stop, active, error, level, getStream };
 }

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>AINGEL extensión · prueba</title>
+<style>body{font:15px system-ui;margin:24px;background:#f6f7fb}article{max-width:640px}</style></head>
+<body>
+<article><h1>Página de ejemplo</h1><p>Esta página simula un sitio cualquiera. La extensión pone a AINGEL encima.</p>
+<video width="480" height="270" controls style="background:#000"></video></article>
+<script>
+// Minimal chrome.* shim so the built content script runs outside an extension (dev check only).
+const listeners = [];
+const store = { server: location.origin, token: localStorage.getItem("aingel-ext-test-token") || "", youtube: true, pauseWhenBehind: false, locale: "es-EC", size: 1 };
+window.chrome = {
+  storage: { local: { get: async (keys) => Object.fromEntries(keys.map((k) => [k, store[k]])), set: async (p) => Object.assign(store, p) }, onChanged: { addListener() {} } },
+  runtime: {
+    onMessage: { addListener: (f) => listeners.push(f) },
+    sendMessage: async (msg) => {
+      if (msg.type !== "gloss" || !store.token) return { ok: false };
+      const r = await fetch("/api/v1/ext/gloss/", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + store.token }, body: JSON.stringify({ text: msg.text, vocabulary: msg.vocabulary }) });
+      const b = await r.json();
+      return r.ok ? { ok: true, gloss: b.gloss } : { ok: false };
+    },
+  },
+};
+window.aingelHeard = (text) => listeners.forEach((f) => f({ type: "heard", text }));
+</script>
+<script src="/extension/dist/content.js"></script>
+</body></html>

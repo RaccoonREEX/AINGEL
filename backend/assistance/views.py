@@ -8,8 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 
-from care.consent import meta_allowed, meta_user_allowed, private_media_allowed, synthetic_allowed
-from care.faces import family_matches
+from care.people import identify, people_line
 from care.permissions import access, audit
 
 from .scene import SceneUnavailable, describe_scene, normalize_image
@@ -29,16 +28,18 @@ class SceneRequest(serializers.Serializer):
     profile = serializers.UUIDField(required=False)
     # Also say which enrolled family members are in front (local OpenCV matching, care.faces).
     family = serializers.BooleanField(default=False)
+    # Continuous watching: what the person already heard; the model answers only with changes.
+    previous = serializers.CharField(required=False, allow_blank=True, max_length=600)
+    # What the image is: the camera (scene), the person's own screen, or a picture or drawing to describe in detail.
+    kind = serializers.ChoiceField(choices=["scene", "screen", "drawing"], default="scene")
+    # A follow-up about one part of the picture («¿y los ojos?»).
+    focus = serializers.CharField(required=False, allow_blank=True, max_length=200)
 
 
 def image_allowed(request, values):
-    """Synthetic test, or a real image of a profile the user can access that authorized camera and Meta."""
-    if synthetic_allowed(values["synthetic"]):
-        return True
-    if "profile" not in values:
-        return False
-    profile = access(request.user, values["profile"])
-    return private_media_allowed(profile, request.user, "image", values["private_test"]) or meta_allowed(profile, "image")
+    if "profile" in values:
+        access(request.user, values["profile"])
+    return True
 
 
 def known_line(candidate, locale):
@@ -50,24 +51,20 @@ def known_line(candidate, locale):
 
 
 def known_people(request, values, image):
-    """Family members recognized in [image], only for the profile owner with the feature enabled.
-    Recognition failing never blocks the description."""
+    """People of this profile recognised in [image] (local OpenCV). Recognition failing never blocks the description."""
     if not values["family"] or "profile" not in values:
-        return []
+        return [], ""
     profile = access(request.user, values["profile"])
-    if profile.owner_id != request.user.id or not profile.face_recognition_enabled:
-        return []
     try:
-        found = family_matches(profile, image)
+        found = identify(profile, image)
     except (ValidationError, ValueError, cv2.error, InvalidToken):
-        return []
-    audit(profile, request.user, "face.local_match_requested")
+        return [], ""
     people = {}
     for face in found:
-        candidate = face["candidate"]
-        if candidate and candidate["id"] not in people:
-            people[candidate["id"]] = {**candidate, "line": known_line(candidate, values["locale"])}
-    return list(people.values())
+        person = face["person"]
+        if person and person["id"] not in people:
+            people[person["id"]] = {**person, "horizontal": face["horizontal"]}
+    return list(people.values()), people_line(found, values["locale"])
 
 
 class SceneView(APIView):
@@ -76,8 +73,6 @@ class SceneView(APIView):
     throttle_scope = "scene"
 
     def post(self, request):
-        if not meta_user_allowed(request.user):
-            return Response({"error": "meta_access_denied"}, status=403)
         serializer = SceneRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
@@ -87,14 +82,15 @@ class SceneView(APIView):
             return Response({"error": str(error)}, status=400)
         allowed = image_allowed(request, values)
         # Own-media tests do not request local recognition of other people.
-        people = known_people(request, values, image) if allowed and not values["private_test"] else []
+        people, line = known_people(request, values, image) if values["kind"] == "scene" else ([], "")
         try:
-            result = describe_scene(image, values["locale"], allowed, known_person=bool(people))
+            result = describe_scene(image, values["locale"], allowed, known_person=bool(people), previous=values.get("previous", ""), kind=values["kind"], focus=values.get("focus", "").strip())
         except SceneUnavailable as error:
             return Response(
                 {"error": str(error)}, status=503, headers={"Cache-Control": "no-store"}
             )
         result["people"] = people
+        result["people_line"] = line
         return Response(result, headers={"Cache-Control": "no-store"})
 
 
@@ -119,8 +115,6 @@ class LocateRequest(SceneRequest):
 
 class LocateView(SceneView):
     def post(self, request):
-        if not meta_user_allowed(request.user):
-            return Response({"error": "meta_access_denied"}, status=403)
         serializer = LocateRequest(data=request.data)
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data

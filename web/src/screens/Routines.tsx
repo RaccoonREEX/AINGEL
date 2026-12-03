@@ -329,7 +329,7 @@ function RoutineForm({
           defaultValue={item?.instructions}
         />
       </Field>
-      <p className="hint">{t("medicationHint")}</p>
+      {t("medicationHint") && <p className="hint">{t("medicationHint")}</p>}
       <button className="primary" disabled={busy || !days.length}>
         {t("save")}
       </button>

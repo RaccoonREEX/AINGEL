@@ -35,6 +35,11 @@ contenedor, su Caddyfile completo ni las configuraciones de otros sitios.
    proxies confiables y adaptar la IP de cliente. Revisar que los logs no
    almacenen datos sensibles, especialmente parámetros de URL.
 
+El contenedor de backend inicia Daphne con `--verbosity 0`: desactiva su log de
+acceso predeterminado que incluye URI e IP y mantiene avisos y errores. Esto no
+controla los logs del proxy compartido, de Docker ni de otras capas; revisar su
+configuración y retención por separado y evitar escribir datos sensibles en URLs.
+
 ## Credenciales, TLS y archivos externos
 
 Guardar los archivos fuera del repositorio y del contexto de compilación,
@@ -93,40 +98,33 @@ el contenedor antes de habilitar el sitio.
 
 ## Meta en entornos controlados
 
-Sin variables de IA adicionales, el backend arranca en `mock` y no usa Meta.
-Para una demostración sintética autorizada, añadir **solo al archivo privado del
-backend**, sin incluirlo en el repositorio ni en la imagen:
+En producción, `AINGEL_META_LIMIT_PER_MINUTE` y `AINGEL_META_LIMIT_PER_DAY`
+limitan conjuntamente todas las llamadas a Meta, con valores predeterminados
+de 10 por 60 segundos y 100 por 24 horas, en ventanas móviles. Cada llamada
+HTTP y cada sesión de transcripción abierta cuentan una; una reserva se cobra
+incluso si el proveedor falla. Un límite de `0` bloquea todas las llamadas.
+Es un límite de llamadas, no de gasto: una sesión puede durar hasta 10 minutos
+y los costes varían. Mantener también alertas y límites del proveedor.
+
+Sin variables de IA, el backend arranca en `mock`. Para activar Gemini y la voz de
+ElevenLabs, añadir **solo al archivo privado del backend** (nunca al repositorio ni a la imagen):
 
 ```dotenv
-AINGEL_AI_MODE=meta
-AINGEL_META_SYNTHETIC_TEST_ACK=1
-AINGEL_SYNTHETIC_TESTS_ONLY=1
-AINGEL_REAL_DATA=0
-MODEL_API_KEY=VALOR_ENTREGADO_POR_EL_PROVEEDOR
+AINGEL_AI_MODE=gemini
+GEMINI_API_KEY=CLAVE_DE_GOOGLE_AI_STUDIO
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_LIVE_MODEL=gemini-3.8-live
+# GEMINI_LIVE_SEARCH=1  (búsqueda web dentro de la conversación en vivo; requiere plan de pago de Gemini)
+# GEMINI_FALLBACK_MODEL=gemini-2.5-flash-lite  (modelo de respaldo cuando el principal da 429; "off" lo desactiva)
+ELEVENLABS_API_KEY=CLAVE_DE_ELEVENLABS
+ELEVENLABS_VOICE_ID=RjnDg9S3IUlYzp0QIp3R
+ELEVENLABS_MODEL=eleven_flash_v2_5
 ```
 
-Para la prueba privada de cámara o audio propios, usar en su lugar:
-
-```dotenv
-AINGEL_AI_MODE=meta
-AINGEL_PRIVATE_OWN_MEDIA_TEST=1
-AINGEL_REAL_DATA=1
-AINGEL_SYNTHETIC_TESTS_ONLY=0
-MODEL_API_KEY=VALOR_ENTREGADO_POR_EL_PROVEEDOR
-```
-
-Son modos separados. Tras modificar el archivo de entorno, hay que recrear el contenedor backend para que reciba sus nuevos valores; reiniciar un contenedor existente no actualiza su entorno.
-La prueba privada exige titularidad, permisos de Meta y cámara o micrófono,
-y declaración `private_test=true` en cada solicitud; no habilita conversación
-personalizada. La bandera sintética es una declaración del cliente y no detecta
-contenido real ni de salud; la prueba privada tampoco inspecciona contenido.
-Aislar ambos entornos y restringir participantes antes de habilitar Meta: el
-registro de la aplicación es público y sus límites por usuario no son un control
-de acceso ni una cuota de gasto global. Definir límites reales de consumo con
-el proveedor, controlar el presupuesto y validar tráfico de salida a Meta sin
-registrar credenciales ni contenido. `MODEL_API_KEY` solo debe estar en el
-proceso backend; no usar variables `VITE_`, ni incorporarla a Android, web o
-imágenes. El acceso administrativo a Docker también expone variables al proceso.
+El acceso es abierto para toda cuenta registrada. Tras modificar el archivo de entorno hay que
+recrear el contenedor backend. Las claves solo viven en el proceso backend: no usar variables
+`VITE_` ni incorporarlas a Android, web o imágenes. Fijar límites de gasto en Google AI Studio y
+ElevenLabs además de `AINGEL_META_LIMIT_PER_MINUTE` / `AINGEL_META_LIMIT_PER_DAY`.
 
 Definir `AINGEL_ASSETS_DIR` con una ruta externa de recursos de solo lectura y
 crear sus subdirectorios `knowledge`, `face-models` y `signs`. Incorporar solo
@@ -134,6 +132,33 @@ recursos previamente aprobados y revisados, no copiar el directorio `.local`
 completo: contiene credenciales y datos locales. Si faltan los archivos de
 índice, modelos o catálogo, las funciones correspondientes no estarán
 disponibles. Sus rutas se montan separadamente sin incluirse en la imagen.
+
+### AINGEL para Windows y la extensión (descargas)
+
+`agent\build.ps1` (en Windows, por defecto para `https://aingel.mapatechstudio.com`) deja en
+`web\public\downloads\`:
+
+- `AINGEL-Setup.exe`: el agente de Windows.
+- `extension\aingel.crx` y `extension\update.xml`: la extensión firmada con `.local\aingel-extension.pem`.
+
+Copiar esa carpeta completa a `${AINGEL_ASSETS_DIR}/downloads/` en el servidor. El contenedor web la sirve en
+`/downloads/`. El instalador, con permisos de administrador, pide a Chrome, Edge y Brave que instalen la extensión
+y le indica el servidor. La extensión se conecta sola a la cuenta la primera vez que la persona abre AINGEL.
+
+De dónde la instalan los navegadores (probado el 2026-12-03 en Chrome 159 y Edge):
+
+- **PC en un dominio de empresa:** desde `/downloads/extension/update.xml` de este servidor, como Atalaya.
+- **PC de casa:** Chrome y Edge bloquean (`[BLOCKED]` en `chrome://policy`) toda extensión forzada que no venga
+  de su tienda. Para estas PCs:
+  1. Publicar `web\extension\dist` (en .zip) en la Chrome Web Store, puede ser «No listada». El manifiesto lleva la
+     clave pública, así que conserva el id `fcfhmmfkcghehmlfpnajkbhcjfijhfjk`.
+  2. En el backend, `AINGEL_EXTENSION_SOURCE=store`. El instalador usará la tienda para Chrome y Brave.
+  3. Para Edge: publicarla en Edge Add-ons (asigna otro id) y definir `AINGEL_EDGE_EXTENSION_ID=<id>`.
+  Sin esto, en PCs de casa el instalador no agrega la extensión y el agente controla el navegador por su cuenta.
+
+La clave `.local\aingel-extension.pem` fija el id `fcfhmmfkcghehmlfpnajkbhcjfijhfjk`. Guardar una copia segura: con
+otra clave cambia el id y los equipos instalados dejan de actualizarla. `AINGEL_EXTENSION_ID=off` en el backend
+hace que el instalador no agregue la extensión.
 
 ## Puesta en marcha y comprobaciones, después de revisar el servidor
 
@@ -166,7 +191,15 @@ Programar cada día `docker compose -f deploy/compose.yaml exec -T backend
 python manage.py purge_expired_memories` con el mismo entorno y supervisar sus
 errores. Hacer respaldos cifrados y comprobaciones periódicas de restauración
 de PostgreSQL, `private_media` y las claves; coordinar backups de datos y
-archivos para que sean coherentes. Redis se usa como caché y no se persiste.
+archivos para que sean coherentes. Redis usa el volumen persistente `redis_data`
+y AOF con sincronización en cada escritura para conservar los contadores al
+reiniciar. Es una defensa operativa, no una garantía de facturación: perder,
+restaurar o manipular el volumen puede devolver los contadores a un estado
+anterior. No borrar el volumen; supervisar espacio y errores de persistencia.
+Si Redis no puede aceptar escrituras, las llamadas a Meta se rechazan. En la
+primera migración desde Redis sin volumen, los contadores empiezan de nuevo;
+registrar el estado anterior y recrear solo el servicio Redis de AINGEL. No
+compartir el volumen con otras aplicaciones.
 Para actualizar, respaldar, construir, ejecutar migraciones y verificar antes de
 recargar; planificar reversión de código y datos. No usar `down -v` sobre datos
 que se quieran conservar.

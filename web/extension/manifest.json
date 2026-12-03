@@ -1,0 +1,65 @@
+{
+  "manifest_version": 3,
+  "name": "AINGEL",
+  "description": "AINGEL sobre cualquier página: traduce a señas lo que dicen los videos y maneja el navegador con tu voz.",
+  "version": "0.3.0",
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabCapture",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "talk": {
+      "suggested_key": {
+        "default": "Alt+Shift+A"
+      },
+      "description": "Hablar con AINGEL desde cualquier pestaña"
+    }
+  },
+  "storage": {
+    "managed_schema": "managed_schema.json"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwwrng9vbXmzO/S5zPepZf0V+S8TEzCNQ5ntL9zMq9oHoev/j9TDgaHodZ4JCh/tD6BdMmmZV3FwMpw7M0h8N7I80A1uXJSn3R1BBV2bpphuy6f6IDCFS/CbJA1lJl3psht3oOuXsSMhxMUsueAjoq+JiGaSv0eG8871Rr+x5g1i0sGgIXFOG3oJaO+ixkVOSwWTf7eUJZgRxtEVxL1/BEpRc4Lxnkdh0MdyZfa7VlaBNGeEokk9MEJZT1H33+OAmIV0XYSPt9lAtzrOS9KYwbjw2urJc7VjFgmURE0C1SJJZlcF/Tbqamsk8SkdaBW9q/zKuVHFEYJNAXkfKEjjJgwIDAQAB"
+}

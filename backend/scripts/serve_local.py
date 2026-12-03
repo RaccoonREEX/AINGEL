@@ -22,6 +22,15 @@ def main():
     os.environ["DJANGO_SECRET_KEY"] = secret.read_text(encoding="utf-8").strip()
     os.environ["DJANGO_DEBUG"] = "0"
     os.environ["AINGEL_AI_MODE"] = "mock"
+    # Gemini / ElevenLabs keys: KEY=VALUE lines in .local/ai-keys.env (git-ignored, never printed).
+    keys = local / "ai-keys.env"
+    if keys.exists():
+        for line in keys.read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and re.fullmatch(r"[A-Z][A-Z0-9_]*", name.strip()) and value.strip():
+                os.environ[name.strip()] = value.strip().strip('"')
+    if os.environ.get("GEMINI_API_KEY"):
+        os.environ["AINGEL_AI_MODE"] = "gemini"
     if args.key_file:
         try:
             content = args.key_file.read_text(encoding="utf-8-sig")

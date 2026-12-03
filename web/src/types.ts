@@ -3,6 +3,7 @@ export type Session = {
   user: User | null;
   csrf: string;
   mfa_required?: boolean;
+  voice?: boolean;
 };
 export type Profile = {
   id: string;
@@ -74,7 +75,9 @@ export type Circle = {
 };
 export type Scene = {
   text: string;
-  mode: "mock" | "meta";
+  people_line?: string;
+  changed?: boolean;
+  mode: "mock" | "gemini";
   model: string | null;
   latency_ms: number | null;
 };

@@ -15,6 +15,15 @@ if AINGEL_ENV not in {"local", "production"}:
     raise ImproperlyConfigured("AINGEL_ENV must be local or production")
 PRODUCTION = AINGEL_ENV == "production"
 
+# Shared provider-call admission limits. Zero deliberately disables all calls.
+try:
+    AINGEL_META_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_META_LIMIT_PER_MINUTE", "120"))
+    AINGEL_META_LIMIT_PER_DAY = int(os.environ.get("AINGEL_META_LIMIT_PER_DAY", "20000"))
+    if not 0 <= AINGEL_META_LIMIT_PER_MINUTE <= 100000 or not 0 <= AINGEL_META_LIMIT_PER_DAY <= 100000:
+        raise ValueError
+except ValueError:
+    raise ImproperlyConfigured("Meta call limits must be integers between 0 and 100000") from None
+
 
 def required(name):
     value = os.environ.get(name, "").strip()
@@ -56,22 +65,9 @@ if PRODUCTION:
         Fernet(required("AINGEL_ENCRYPTION_KEY").encode("ascii"))
     except (ValueError, UnicodeEncodeError):
         raise ImproperlyConfigured("AINGEL_ENCRYPTION_KEY must be a valid Fernet key") from None
-    # Explicit, mutually exclusive opt-ins; neither can classify the content supplied by a client.
     ai_mode = os.environ.get("AINGEL_AI_MODE", "mock")
-    real_data = os.environ.get("AINGEL_REAL_DATA", "0")
-    synthetic_only = os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY", "1")
-    private_media = os.environ.get("AINGEL_PRIVATE_OWN_MEDIA_TEST", "0")
-    if ai_mode not in {"mock", "meta"} or real_data not in {"0", "1"} or synthetic_only not in {"0", "1"} or private_media not in {"0", "1"}:
-        raise ImproperlyConfigured("Invalid production AI mode configuration")
-    if real_data == "1":
-        if ai_mode != "meta" or private_media != "1" or synthetic_only != "0":
-            raise ImproperlyConfigured("Real-data mode requires the private own-media test configuration")
-    elif private_media == "1":
-        raise ImproperlyConfigured("Private own-media test requires real-data mode")
-    if ai_mode == "meta":
-        if real_data == "0" and (os.environ.get("AINGEL_META_SYNTHETIC_TEST_ACK") != "1" or synthetic_only != "1"):
-            raise ImproperlyConfigured("Meta synthetic tests require explicit opt-in")
-        required("MODEL_API_KEY")
+    if ai_mode != "mock":
+        required("GEMINI_API_KEY")
     ALLOWED_HOSTS = required_list("AINGEL_ALLOWED_HOSTS")
     hostname = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
     if any(not hostname.fullmatch(host) for host in ALLOWED_HOSTS):
@@ -121,23 +117,31 @@ if PRODUCTION:
             "OPTIONS": {"sslmode": "verify-full", "sslrootcert": required("AINGEL_DB_SSLROOTCERT")},
         }
     }
-    redis_url = required("AINGEL_REDIS_URL")
-    try:
-        redis_parts = urlsplit(redis_url)
-        if redis_parts.scheme != "rediss" or not redis_parts.hostname or redis_parts.query or redis_parts.fragment:
-            raise ValueError
-        redis_parts.port  # Validate the optional port without leaking the URL.
-    except ValueError:
-        raise ImproperlyConfigured("AINGEL_REDIS_URL must be a TLS Redis URL without query options") from None
+    def redis_tls_url(name):
+        value = required(name)
+        try:
+            parts = urlsplit(value)
+            if parts.scheme != "rediss" or not parts.hostname or parts.query or parts.fragment:
+                raise ValueError
+            parts.port  # Validate without leaking the URL.
+        except ValueError:
+            raise ImproperlyConfigured(f"{name} must be a TLS Redis URL without query options") from None
+        return value
+
+    redis_url = redis_tls_url("AINGEL_REDIS_URL")
+    quota_redis_url = redis_tls_url("AINGEL_META_REDIS_URL")
+    if redis_url == quota_redis_url:
+        raise ImproperlyConfigured("Meta quota Redis must be separate from the ephemeral cache")
     # Use a Redis-specific CA rather than replacing the public trust store used for Meta.
     redis_ca = Path(required("AINGEL_REDIS_CA_CERT"))
     if not redis_ca.is_absolute():
         raise ImproperlyConfigured("AINGEL_REDIS_CA_CERT must be an absolute path")
     # URL query options override pool settings in redis-py, so queries are disallowed above.
-    CACHES = {"default": {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": redis_url,
-        "OPTIONS": {"ssl_cert_reqs": "required", "ssl_check_hostname": True, "ssl_ca_certs": str(redis_ca)},
-    }}
+    redis_options = {"ssl_cert_reqs": "required", "ssl_check_hostname": True, "ssl_ca_certs": str(redis_ca)}
+    CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": redis_url, "OPTIONS": redis_options},
+        "meta_quota": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": quota_redis_url, "OPTIONS": redis_options.copy()},
+    }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
@@ -153,13 +157,18 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "user": "120/min",
-        "scene": "20/min",  # continuous watching sends up to 15 a minute, plus «qué ves»
+        "scene": "40/min",  # continuous watching sends up to 15 a minute, plus «qué ves»
         "face": "6/min",
+        "face_scan": "240/min",
         "mfa": "6/min",
         "sign": "30/min",
         "chat": "6/min",
-        "conversation": "12/min",
-        "gloss": "30/min",
+        "conversation": "30/min",
+        "tts": "60/min",
+        "gloss": "60/min",
+        "extension": "90/min",
+        "transcribe": "60/min",
+        "pairing": "30/min",
     },
 }
 SESSION_COOKIE_HTTPONLY = True

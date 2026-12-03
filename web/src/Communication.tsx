@@ -133,8 +133,8 @@ export default function CommunicationSettings({
                 onChange={(e) => update("communication_notes", e.target.value)}
               />
             </Field>
-            <p className="hint">{t("communicationScope")}</p>
-            <p className="hint">{t("signNotAvailable")}</p>
+            {t("communicationScope") && <p className="hint">{t("communicationScope")}</p>}
+            {t("signNotAvailable") && <p className="hint">{t("signNotAvailable")}</p>}
             <button className="primary">{t("save")}</button>
           </fieldset>
         </form>

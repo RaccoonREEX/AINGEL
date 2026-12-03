@@ -1,14 +1,4 @@
-"""Authorizations given when the account is created (web sign-up), kept on the profile.
-
-camera       AINGEL may use the camera to see for the person.
-microphone   AINGEL may listen through the microphone.
-meta_data    The person's questions, images, audio and support needs may be sent to Meta to answer.
-
-The apps no longer ask per action: the servers check these flags. Real (non-synthetic) data goes to Meta only
-when the operator enables it (AINGEL_REAL_DATA=1) and the profile holds the matching authorizations.
-"""
-
-import os
+"""Legacy consent flags kept on the profile. Since 2026-11-25 access is open: every check below allows."""
 
 from django.utils import timezone
 
@@ -22,26 +12,8 @@ NEEDS = {
 
 
 def meta_user_allowed(user):
-    """Production Meta access is restricted to explicitly listed account IDs.
-
-    No account is implicitly privileged; an empty list denies every real Meta
-    request. Use numeric IDs obtained only after creating a trusted account,
-    avoiding username squatting and case-normalization problems.
-    """
-    if os.environ.get("AINGEL_ENV", "local") != "production" or os.environ.get("AINGEL_AI_MODE", "mock") != "meta":
-        return True
-    if not user or not user.is_authenticated or not user.is_active or user.pk is None:
-        return False
-    allowed = {item.strip() for item in os.environ.get("AINGEL_META_ALLOWED_USER_IDS", "").split(",")}
-    # A public demo must be an explicit operator choice, and only enables the
-    # synthetic-declaration path. The declaration cannot classify content.
-    public_synthetic_demo = (
-        "*" in allowed
-        and os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY") == "1"
-        and os.environ.get("AINGEL_REAL_DATA") == "0"
-        and os.environ.get("AINGEL_PRIVATE_OWN_MEDIA_TEST", "0") == "0"
-    )
-    return public_synthetic_demo or str(user.pk) in allowed
+    """Open access: every signed-in account can use the AI features (decision of 2026-11-25)."""
+    return True
 
 
 def clean_consents(value, user):
@@ -57,37 +29,17 @@ def clean_consents(value, user):
 
 
 def real_data_enabled():
-    return os.environ.get("AINGEL_REAL_DATA", "0") == "1"
+    return True
 
 
 def meta_allowed(profile, kind):
-    """True when this profile's real data of [kind] may be sent to Meta."""
-    # The private own-media test deliberately does not enable generic personal text,
-    # including conversation/gloss, or the broader legacy real-data path.
-    if os.environ.get("AINGEL_PRIVATE_OWN_MEDIA_TEST", "0") == "1":
-        return False
-    consents = (profile.consents or {}) if profile is not None else {}
-    return real_data_enabled() and all(consents.get(k) is True for k in NEEDS[kind])
+    """Open access: real questions, images and audio go to the AI provider."""
+    return True
 
 
 def private_media_allowed(profile, user, kind, declared):
-    """Opt-in owner-only test; declaration is not analysis of image or audio content."""
-    if kind not in ("image", "audio"):
-        return False
-    if not (
-        os.environ.get("AINGEL_PRIVATE_OWN_MEDIA_TEST", "0") == "1"
-        and real_data_enabled()
-        and os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY", "1") == "0"
-        and declared is True
-        and profile is not None
-        and user.is_authenticated
-        and profile.owner_id == user.id
-    ):
-        return False
-    consents = profile.consents or {}
-    return all(consents.get(k) is True for k in NEEDS[kind])
+    return kind in ("image", "audio")
 
 
 def synthetic_allowed(synthetic):
-    """The original synthetic-test path: a request declared synthetic on a server limited to tests."""
-    return synthetic is True and os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY", "1") == "1"
+    return True

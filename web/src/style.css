@@ -633,6 +633,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 44px; }
 .orb-window.is-vision .orb-camera { opacity: 1; }
 .orb-camera--mirror { transform: scaleX(-1); }
 .vision-panel { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 560px; width: 100%; }
+.picture-panel img { max-width: min(260px, 70vw); max-height: 200px; border-radius: 14px; object-fit: contain; background: #fff; box-shadow: 0 2px 10px rgba(9, 46, 102, .12); }
 .vision-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; }
 .seek-form { display: flex; gap: 8px; align-items: center; }
 .seek-form input { min-height: 40px; height: 40px; width: 180px; border-radius: 999px; font-size: 13px; }
@@ -654,6 +655,8 @@ details summary { cursor: pointer; font-weight: 600; min-height: 44px; }
 .suggestions--inline { margin-top: 0; padding-top: 0; justify-content: flex-start; }
 .convo-controls { margin-top: 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .switch-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--navy); font-weight: 500; }
+.synthetic-conversation { width: 100%; max-width: 580px; margin: 12px auto; padding: 10px 14px; border: 1px solid var(--line, #dce4ee); border-radius: 12px; text-align: left; }
+.synthetic-conversation .mic-privacy { display: block; margin: 6px 0 0; line-height: 1.45; }
 .convo .composer { margin-top: 12px; }
 
 /* ── 4a · sign translator ── */
@@ -741,3 +744,74 @@ details summary { cursor: pointer; font-weight: 600; min-height: 44px; }
 .consent-row b { font-size: 14px; color: var(--navy); }
 .consent-row small { font-size: 12px; line-height: 1.5; color: var(--muted); }
 .setup-activate .consents { max-width: 560px; width: 100%; }
+
+/* Hear: live captions with AINGEL signing */
+.hear-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 14px; }
+.hear-actions { justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px; }
+.hear .captions { max-height: 40vh; overflow-y: auto; }
+
+.ext-token { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ext-token textarea { width: 100%; font: 12px/1.4 ui-monospace, monospace; word-break: break-all; }
+
+/* People: recognised faces and guided scan */
+.people-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.people-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.person-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; background: #fff; }
+.person-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.person-text small { color: var(--muted, #5b6b85); }
+.avatar--self { background: #EBA934; color: #092E66; }
+.person-form { display: flex; flex-direction: column; gap: 14px; max-width: 560px; }
+.relation-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill.is-on { background: #092E66; color: #fff; border-color: #092E66; }
+.btn.is-disabled { opacity: .5; pointer-events: none; }
+.scanner { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.scan-ring { position: relative; width: min(300px, 78vw); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: #0b1b33; box-shadow: 0 0 0 6px #e8eef8; }
+.scan-ring.is-done { box-shadow: 0 0 0 6px #EBA934; }
+.scan-ring video, .test-frame video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.is-mirror { transform: scaleX(-1); }
+.scan-oval { position: absolute; inset: 14% 22%; border: 3px dashed rgba(255,255,255,.75); border-radius: 50%; pointer-events: none; }
+.scan-dots { display: flex; gap: 8px; }
+.scan-dots i { width: 10px; height: 10px; border-radius: 50%; background: #d6deeb; }
+.scan-dots i.now { background: #0756b1; }
+.scan-dots i.done { background: #EBA934; }
+.scan-step { font-size: 20px; font-weight: 600; color: #092E66; margin: 0; }
+.scan-hint { min-height: 20px; margin: 0; color: #5b6b85; }
+.test-frame { position: relative; width: min(560px, 92vw); aspect-ratio: 4 / 3; border-radius: 18px; overflow: hidden; background: #0b1b33; }
+.face-box { position: absolute; border: 3px solid #d6deeb; border-radius: 12px; }
+.face-box.is-known { border-color: #EBA934; }
+.face-box em { position: absolute; left: -3px; top: -28px; font-style: normal; font-weight: 600; font-size: 13px; padding: 2px 8px; border-radius: 999px; background: #092E66; color: #fff; white-space: nowrap; }
+
+.btn-gold { background: #EBA934; color: #092E66; border-color: #EBA934; }
+
+.spell-live { display: flex; align-items: center; gap: 12px; }
+.spell-letter { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; font-size: 30px; font-weight: 700; background: #eef3fb; color: #9aa8c0; }
+.spell-letter.is-on { background: #092E66; color: #fff; }
+.sign-spelled { width: 100%; margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .04em; color: #092E66; }
+
+/* Live conversation (Gemini Live) */
+.live-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; font-size: 14px; color: #092E66; }
+.live-dot { width: 10px; height: 10px; border-radius: 50%; background: #c9d3e3; }
+.live-dot.is-on { background: #d93025; box-shadow: 0 0 0 4px rgba(217,48,37,.18); animation: live-pulse 1.4s ease-in-out infinite; }
+@keyframes live-pulse { 50% { box-shadow: 0 0 0 8px rgba(217,48,37,.05); } }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.seg button { border: 0; background: #fff; padding: 6px 12px; font: inherit; color: #092E66; cursor: pointer; }
+.seg button.is-on { background: #092E66; color: #fff; }
+.round-btn.is-on { background: #092E66; color: #fff; }
+.reduced-motion .live-dot.is-on { animation: none; }
+
+/* Ver: describe, interpret drawings, find objects */
+.see { display: flex; flex-direction: column; gap: 14px; }
+.seg--wide { align-self: flex-start; flex-wrap: wrap; }
+.seg--wide button { padding: 8px 16px; }
+.see-sources { display: flex; flex-wrap: wrap; gap: 8px; }
+.see-stage { min-height: 120px; display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 16px; padding: 10px; background: #fafbfe; }
+.see-stage video, .see-stage img { max-width: 100%; max-height: 56vh; border-radius: 12px; display: block; }
+.see-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.drawing h2 { margin: 18px 0 8px; font-size: 17px; }
+.drawing-summary { font-size: 17px; line-height: 1.5; }
+.drawing-list { margin: 0; display: grid; gap: 10px; }
+.drawing-list > div { display: grid; grid-template-columns: minmax(120px, 200px) 1fr; gap: 12px; padding: 10px 12px; border-radius: 12px; background: #f6f8fc; }
+.drawing-list dt { font-weight: 700; color: #092E66; }
+.drawing-list dd { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.drawing-list em { font-style: normal; color: #4a5a78; }
+@media (max-width: 640px) { .drawing-list > div { grid-template-columns: 1fr; gap: 4px; } }

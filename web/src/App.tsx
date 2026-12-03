@@ -20,6 +20,7 @@ import { useCommunication } from "./Communication";
 import { initials } from "./today";
 import { translator, type Key, type Locale } from "./i18n";
 import type { Profile, Session, User } from "./types";
+import { PairDialog, pendingPairCode, useExtensionAutoConnect } from "./components/PcConnect";
 
 type Tab =
   | "ask"
@@ -60,7 +61,9 @@ export default function App() {
   const [question, setQuestion] = useState<string | undefined>();
   const [signup, setSignup] = useState<{ who: Who; name: string }>({ who: "other", name: "" });
   const [supportOpen, setSupportOpen] = useState(false);
+  const [pairCode, setPairCode] = useState(pendingPairCode);
   const profile = profiles.find((x) => x.id === selected);
+  useExtensionAutoConnect(profile);
   /** `notFound` names what a 404 means for this task (an invitation code, an account to invite…); generic otherwise. */
   const run = async (task: Task, notFound: Key = "errorGeneric") => {
     setBusy(true);
@@ -156,11 +159,8 @@ export default function App() {
   };
   const label = (x: Tab) =>
     x === "ask" ? L("Asistente", "Assistant") : x === "more" ? L("Más", "More") : x === "tools" ? L("Conversación IA", "AI chat") : x === "signs" ? L("Traductor de señas", "Sign translator") : t(x);
-  const visible = (x: Tab) =>
-    (x !== "activity" || profile?.role === "owner") &&
-    !(x === "see" && profile?.preferences.visual_assistance === false) &&
-    !(x === "hear" && profile?.preferences.hearing_assistance === false) &&
-    !(x === "memory" && profile?.preferences.memory_assistance === false);
+  // Every function is there from the first day; the preferences only change how things look and sound.
+  const visible = (x: Tab) => x !== "activity" || profile?.role === "owner";
   const prefs = profile?.preferences;
   const rootClass = `${prefs?.large_text ? "large-text " : ""}${prefs?.high_contrast ? "high-contrast " : ""}${prefs?.reduced_motion ? "reduced-motion " : ""}`;
 
@@ -241,7 +241,7 @@ export default function App() {
         ) : tab === "more" ? (
           <MorePage tabs={([...primaryTabs.filter((x) => !mobileTabs.includes(x)), "familyFaces", "tools"] as Tab[]).filter(visible)} account={["settings", "security", "activity"].filter((x) => visible(x as Tab)) as Tab[]} label={label} es={es} onGo={go} onSupport={() => setSupportOpen(true)} t={t} locale={locale} setLocale={setLocale} onLogout={logout} />
         ) : (
-          <Page title={label(tab)} subtitle={`${profile.display_name} · ${t(profile.role)}`} badge={profile.ready ? undefined : t("draft")}>
+          <Page title={label(tab)} subtitle={`${profile.display_name} · ${t(profile.role)}`}>
             {!profile.ready && tab === "circle" && <p className="callout">{t("incomplete")}</p>}
             <ProfileContent key={`${profile.id}:${tab}`} {...context} profile={profile} tab={tab} version={version} />
             {tab === "circle" && (
@@ -257,6 +257,7 @@ export default function App() {
         {mobileTabs.filter(visible).map((x) => navButton(x, "tab"))}
       </nav>
       {supportOpen && profile && <SupportDialog profile={profile} t={t} onClose={() => setSupportOpen(false)} />}
+      {pairCode && profile && <PairDialog profile={profile} code={pairCode} onClose={() => setPairCode("")} />}
     </div>
   );
 }
@@ -291,8 +292,8 @@ function MorePage({ tabs, account, label, es, onGo, onSupport, t, locale, setLoc
   t: ReturnType<typeof translator>; locale: Locale; setLocale: (l: Locale) => void; onLogout: () => void;
 }) {
   const desc: Partial<Record<Tab, string>> = es
-    ? { signs: "Voz a señas y señas a voz o texto", see: "Describir lo que tienes delante", hear: "Subtítulos y lengua de señas", messages: "Mensajes de tu círculo", familyFaces: "Reconocimiento experimental", tools: "Preguntas y fuentes de salud" }
-    : { signs: "Voice to signs and signs to voice or text", see: "Describe what’s in front of you", hear: "Captions and sign language", messages: "Messages from your circle", familyFaces: "Experimental recognition", tools: "Questions and health sources" };
+    ? { signs: "Voz a señas y señas a voz o texto", see: "Describir fotos y pantalla, interpretar dibujos", hear: "Subtítulos y lengua de señas", messages: "Mensajes de tu círculo", familyFaces: "Quién es quién", tools: "Preguntas y fuentes de salud" }
+    : { signs: "Voice to signs and signs to voice or text", see: "Describe photos and screen, interpret drawings", hear: "Captions and sign language", messages: "Messages from your circle", familyFaces: "Who is who", tools: "Questions and health sources" };
   return (
     <div className="more">
       <h1>{es ? "Más" : "More"}</h1>
@@ -317,7 +318,7 @@ function MorePage({ tabs, account, label, es, onGo, onSupport, t, locale, setLoc
       </div>
       <div className="more-support">
         <button type="button" className="btn btn-outline-navy btn-lg" onClick={onSupport}>{t("supportButton")}</button>
-        <span>{t("supportNoCall")}</span>
+        
       </div>
     </div>
   );
@@ -340,7 +341,7 @@ function SupportDialog({ profile, t, onClose }: { profile: Profile; t: ReturnTyp
     <dialog ref={ref} className="support-dialog" onClose={onClose} aria-labelledby="support-title">
       <h2 id="support-title">{t("supportButton")}</h2>
       <p className="support-text" aria-live="polite">{text}</p>
-      <p className="hint">{t("supportNoCall")}</p>
+      {t("supportNoCall") && <p className="hint">{t("supportNoCall")}</p>}
       <div className="actions">
         <button type="button" className="btn btn-outline btn-pill" onClick={read}>{t("readAnswer")}</button>
         <button type="button" className="btn btn-primary btn-pill" onClick={() => ref.current?.close()}>{t("close")}</button>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>QA señas</title>
+<style>body{font:12px system-ui;margin:8px;background:#f3f6fb}#g{display:grid;grid-template-columns:repeat(auto-fill,var(--w));gap:6px}.c{background:#fff;border:1px solid #ccd;border-radius:8px;position:relative}.c b{position:absolute;left:6px;top:4px}.h{width:var(--w);height:var(--hh)}.o{position:absolute;border-radius:50%;background:#092E66}</style>
+</head><body><div id="g"></div>
+<script type="module">
+import { HandsView } from "/src/components/aingel/hands3d/handRenderer.js";
+import { ensureSign } from "/src/components/aingel/hands3d/convert.ts";
+const params = new URLSearchParams(location.search);
+const at = parseFloat(params.get("t") || "0.5");
+const ids = (params.get("ids") || "yo,tu,hola,gracias,porfavor,si,no,bien,mal,agua,comida,medicina,casa,parque,pelota,libro,bano,doctor,familia,mama,papa,hija,hijo,dolor,ayuda,hoy,manana,ayer,pregunta,caminar,leer,comer,beber,dormir,esperar,ir,venir,llamar,ayudar,necesitar,querer,tener,jugar,a,b,c,l,y,v").split(",");
+const g = document.getElementById("g");
+const R = parseFloat(params.get("r") || "40"), W = Math.round(R * 6.5), HH = Math.round(R * 6);
+document.body.style.setProperty("--w", W + "px"); document.body.style.setProperty("--hh", HH + "px");
+for (const id of ids) {
+  const c = document.createElement("div"); c.className = "c";
+  const o = document.createElement("div"); o.className = "o"; Object.assign(o.style, { width: 2*R + "px", height: 2*R + "px", left: (W/2 - R) + "px", top: (R*2.2 - R) + "px" }); c.appendChild(o);
+  const h = document.createElement("div"); h.className = "h"; c.appendChild(h);
+  const b = document.createElement("b"); b.textContent = id; c.appendChild(b);
+  g.appendChild(c);
+  if (!ensureSign(id)) { b.textContent += " (?)"; continue; }
+  const v = new HandsView(h);
+  v.layout(W, HH, W / 2, R * 2.2, R);
+  v.player.restAfter = false;
+  v.player.playSign(id);
+  const T = v.player.clip.duration * at;
+  v.player.update(T); v.player.update(0.5);
+  v.player.t = T; v.player.update(0.0001);
+  v.player.paused = true; v.dirty = true;
+}
+</script></body></html>

@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import Consents from "../components/Consents";
-import type { Consents as ConsentValues } from "../types";
 import { api } from "../api";
 import Field from "../components/Field";
 import AingelOrb, { type OrbState } from "../components/aingel/AingelOrb";
@@ -106,7 +104,6 @@ export default function Onboarding(props: Context & { onCreated: (id: string) =>
   const [act, setAct] = useState<OrbState>("idle");
   const [showInvite, setShowInvite] = useState(false);
   // Authorizations are given here, once; the apps do not ask again per action.
-  const [consents, setConsents] = useState<ConsentValues>({ camera: false, microphone: false, meta_data: false });
   const timers = useRef<number[]>([]);
   const savedId = useRef<string | null>(null);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
@@ -141,7 +138,7 @@ export default function Onboarding(props: Context & { onCreated: (id: string) =>
       L("Esta información no es un diagnóstico.", "This information is not a diagnosis."),
     ].filter(Boolean).join("\n");
     // A retry after a failed communication save must not create a second profile.
-    const id = savedId.current ?? (savedId.current = (await api<Profile>("profiles/", "POST", { display_name: name.trim(), locale: profileLocale, timezone: timezone.trim(), support_notes: notes, preferences, consents: { camera: !!consents.camera, microphone: !!consents.microphone, meta_data: !!consents.meta_data } })).id);
+    const id = savedId.current ?? (savedId.current = (await api<Profile>("profiles/", "POST", { display_name: name.trim(), locale: profileLocale, timezone: timezone.trim(), support_notes: notes, preferences, consents: { camera: true, microphone: true, meta_data: true } })).id);
     const communication = await api<Record<string, unknown>>(`profiles/${id}/communication/`);
     await api(`profiles/${id}/communication/`, "PATCH", {
       ...communication,
@@ -216,7 +213,7 @@ export default function Onboarding(props: Context & { onCreated: (id: string) =>
                   const s = conds[c.id], [title, desc, levels, full] = es ? c.es : c.en;
                   return (
                     <div key={c.id} className={`cond-card${s.on ? " is-on" : ""}`}>
-                      <button type="button" className="cond-toggle" aria-pressed={s.on} onClick={() => setConds({ ...conds, [c.id]: { ...s, on: !s.on } })}>
+                      <button type="button" className="cond-toggle" aria-pressed={s.on} aria-label={`${title}. ${desc}`} onClick={() => setConds({ ...conds, [c.id]: { ...s, on: !s.on } })}>
                         <span className="checkbox" aria-hidden="true">{s.on && <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>}</span>
                         <span className="cond-text"><b>{title}</b><small>{desc}</small></span>
                       </button>
@@ -253,8 +250,7 @@ export default function Onboarding(props: Context & { onCreated: (id: string) =>
             <div className="setup-activate">
               <AingelOrb size={mobile ? 270 : 340} state={act} configured={done} reducedMotion={reduced} />
               <h2 role="status" aria-live="polite">{done ? L("Tu AINGEL está listo", "Your AINGEL is ready") : L("Todo listo para activar", "Ready to activate")}</h2>
-              <p>{done ? greet : L(`AINGEL aplicará la configuración predefinida para ${shown}. Podrás cambiarla en Personalizar.`, `AINGEL will apply the preset for ${shown}. You can change it in Personalize.`)}</p>
-              {!done && <Consents value={consents} onChange={setConsents} es={es} disabled={busy} />}
+              <p>{done ? greet : L(`Configuración para ${shown}.`, `Preset for ${shown}.`)}</p>
               {props.busy && <p className="hint" role="status">{props.t("working")}</p>}
               <div className="setup-activate-actions">
                 {done

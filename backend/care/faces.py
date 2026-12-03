@@ -59,8 +59,15 @@ def embeddings(image_bytes):
             norm = float(np.linalg.norm(feature))
             if feature.size != 128 or not np.isfinite(feature).all() or norm <= 0:
                 raise ValidationError("face_embedding_invalid")
+            # YuNet landmarks: right eye, left eye, nose tip, mouth corners. Head pose from the nose position
+            # relative to the eyes: yaw (turned sideways) and the vertical ratio (chin up/down).
+            eye_x, eye_y = (face[4] + face[6]) / 2, (face[5] + face[7]) / 2
+            eye_dist = max(1.0, float(np.hypot(face[6] - face[4], face[7] - face[5])))
             result.append(
                 {
+                    "yaw": float((face[8] - eye_x) / eye_dist),
+                    "pitch": float((face[9] - eye_y) / eye_dist),
+                    "size": float(min(face[2], face[3])),
                     "embedding": (feature / norm).tolist(),
                     "sharpness": float(
                         cv2.Laplacian(

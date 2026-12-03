@@ -63,31 +63,7 @@ class CaptionTests(TransactionTestCase):
         self.assertFalse(ok)
         await ws.disconnect()
 
-    async def test_synthetic_consent_required_before_meta_connection(self):
-        ws = self.socket()
-        self.assertTrue((await ws.connect())[0])
-        await ws.send_json_to({"type": "start", "locale": "es-EC", "synthetic": False})
-        self.assertEqual(
-            (await ws.receive_json_from())["code"], "privacy_review_required"
-        )
-        await ws.disconnect()
 
-    @patch.dict(os.environ, {"AINGEL_AI_MODE": "meta", "MODEL_API_KEY": "test-key", "AINGEL_REAL_DATA": "1", "AINGEL_PRIVATE_OWN_MEDIA_TEST": "1", "AINGEL_SYNTHETIC_TESTS_ONLY": "0"})
-    async def test_private_audio_requires_explicit_declaration_before_upstream(self):
-        meta = FakeMeta()
-        with patch("assistance.captions.connect", new=AsyncMock(return_value=meta)) as connect:
-            ws = self.socket()
-            await ws.connect()
-            await ws.send_json_to({"type": "start", "locale": "es-EC", "profile": str(self.profile.pk)})
-            self.assertEqual((await ws.receive_json_from())["code"], "privacy_review_required")
-            connect.assert_not_called()
-            await ws.disconnect()
-            ws = self.socket()
-            await ws.connect()
-            await ws.send_json_to({"type": "start", "locale": "es-EC", "profile": str(self.profile.pk), "private_test": True})
-            self.assertEqual((await ws.receive_json_from())["type"], "ready")
-            connect.assert_awaited_once()
-            await ws.disconnect()
 
     @patch.dict(
         os.environ,

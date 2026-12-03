@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { analyserLevel, configureAnalyser } from "./useAudioLevel";
 import type { LevelSource } from "./orb.types";
+import { speechAudio, voice } from "../../api";
 
 /**
  * Level of audio AINGEL plays through an <audio> element (e.g. a TTS provider's file or stream):
@@ -14,6 +15,7 @@ export function useOutputAudioLevel() {
   const attach = useCallback((element: HTMLMediaElement | null) => {
     if (!element || attached.current.has(element)) return;
     const ctx = context.current ?? (context.current = new AudioContext());
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     let node = analyser.current;
     if (!node) {
       node = analyser.current = configureAnalyser(ctx.createAnalyser());
@@ -64,4 +66,51 @@ export function useSpeechSynthesisLevel(lang: string, rate = 1) {
   }, [lang, rate, supported]);
   useEffect(() => () => { if (supported) window.speechSynthesis.cancel(); }, [supported]);
   return { speak, stop, speaking, supported, level };
+}
+
+/**
+ * AINGEL's voice: the server's ElevenLabs voice when available (real audio level for the orb), the browser's
+ * speech synthesis otherwise. Same contract as useSpeechSynthesisLevel.
+ */
+export function useAingelVoice(profileId: string, lang: string, rate = 1) {
+  const synth = useSpeechSynthesisLevel(lang, rate);
+  const output = useOutputAudioLevel();
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const job = useRef<{ abort: AbortController; url?: string } | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const usingAudio = useRef(false);
+
+  const halt = useCallback(() => {
+    if (job.current) { job.current.abort.abort(); if (job.current.url) URL.revokeObjectURL(job.current.url); job.current = null; }
+    if (audio.current) { audio.current.onended = null; audio.current.onerror = null; audio.current.pause(); }
+    usingAudio.current = false;
+    setPlaying(false);
+  }, []);
+  const stop = useCallback(() => { halt(); synth.stop(); }, [halt, synth]);
+
+  const speak = useCallback((text: string, onEnd?: () => void) => {
+    stop();
+    if (!voice.available) return synth.speak(text, onEnd);
+    const current = { abort: new AbortController() } as { abort: AbortController; url?: string };
+    job.current = current;
+    usingAudio.current = true;
+    setPlaying(true);
+    void speechAudio(profileId, text, current.abort.signal).then((blob) => {
+      if (job.current !== current) return;
+      if (!blob) { usingAudio.current = false; setPlaying(false); job.current = null; if (!synth.speak(text, onEnd)) onEnd?.(); return; }
+      const el = audio.current ?? (audio.current = new Audio());
+      try { output.attach(el); } catch { /* analyser optional */ }
+      current.url = URL.createObjectURL(blob);
+      el.src = current.url;
+      el.playbackRate = rate;
+      const done = () => { if (job.current === current) { URL.revokeObjectURL(current.url!); job.current = null; usingAudio.current = false; setPlaying(false); onEnd?.(); } };
+      el.onended = done; el.onerror = done;
+      el.play().catch(() => { if (job.current === current) { job.current = null; usingAudio.current = false; setPlaying(false); if (!synth.speak(text, onEnd)) onEnd?.(); } });
+    });
+    return true;
+  }, [profileId, rate, stop, synth, output]);
+
+  const level: LevelSource = useMemo(() => () => (usingAudio.current ? output.level() : synth.level()), [output, synth]);
+  useEffect(() => () => halt(), [halt]);
+  return { speak, stop, speaking: playing || synth.speaking, supported: voice.available || synth.supported, level };
 }

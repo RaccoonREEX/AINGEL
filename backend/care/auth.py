@@ -24,7 +24,14 @@ def session_data(request):
             request.session.get("mfa_pending_user")
             and request.session.get("mfa_pending_until", 0) > time.time()
         ),
+        "voice": _voice(),
     }
+
+
+def _voice():
+    from assistance.voice import voice_configured
+
+    return voice_configured()
 
 
 @require_http_methods(["GET"])

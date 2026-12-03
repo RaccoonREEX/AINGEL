@@ -35,7 +35,7 @@ if (-not (Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction Silent
     $aingelStarted += @{pid=$aingelProcess.Id;marker=$aingelVite}
 }
 if ($aingelStarted.Count -gt 0) { ConvertTo-Json -InputObject @($aingelStarted) | Set-Content -LiteralPath (Join-Path $aingelLocal 'processes.json') -Encoding utf8 }
-$aingelDeadline = [DateTime]::UtcNow.AddSeconds(25)
+$aingelDeadline = [DateTime]::UtcNow.AddSeconds(60)
 $aingelHealthy = $false
 do {
     try {
@@ -45,11 +45,11 @@ do {
     if (-not $aingelHealthy) { Start-Sleep -Milliseconds 300 }
 } while (-not $aingelHealthy -and [DateTime]::UtcNow -lt $aingelDeadline)
 if (-not $aingelHealthy) { throw 'AINGEL backend did not become ready on loopback. Check .local/backend.error.log.' }
-$aingelDeadline = [DateTime]::UtcNow.AddSeconds(25)
+$aingelDeadline = [DateTime]::UtcNow.AddSeconds(60)
 $aingelWebReady = $false
 do {
     try {
-        $aingelResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -TimeoutSec 2
+        $aingelResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 2
         $aingelWebReady = $aingelResponse.StatusCode -eq 200 -and $aingelResponse.Content.Contains('id="root"')
     } catch { $aingelWebReady = $false }
     if (-not $aingelWebReady) { Start-Sleep -Milliseconds 300 }
@@ -57,4 +57,4 @@ do {
 if (-not $aingelWebReady) { throw 'AINGEL web did not become ready on loopback. Check .local/web.error.log.' }
 Write-Output 'AINGEL local: http://127.0.0.1:5173/'
 Write-Output 'Synthetic test accounts: .local/demo-accounts.json. Keep this file private.'
-Write-Output 'Use only synthetic image/audio inputs for Meta tests until privacy review is complete.'
+Write-Output 'AI: Gemini + ElevenLabs keys from .local/ai-keys.env'

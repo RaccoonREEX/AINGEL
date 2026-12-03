@@ -42,3 +42,9 @@ datasets/
 *.m4a
 *.mp4
 *.mov
+
+# AINGEL for Windows: build output (published separately, see agent/README.md)
+agent/.build-venv/
+agent/dist/
+agent/aingel/_build.py
+web/public/downloads/

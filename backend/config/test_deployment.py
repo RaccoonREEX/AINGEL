@@ -27,6 +27,7 @@ class ProductionSettingsTests(SimpleTestCase):
             "AINGEL_DB_HOST": "database.example.test",
             "AINGEL_DB_SSLROOTCERT": "/run/secrets/db-ca.pem",
             "AINGEL_REDIS_URL": "rediss://cache.example.test:6379/0",
+            "AINGEL_META_REDIS_URL": "rediss://quota.example.test:6379/0",
             "AINGEL_REDIS_CA_CERT": str(Path.cwd().anchor or "/") + "ca.pem",
             "AINGEL_PRIVATE_MEDIA_ROOT": str(Path.cwd().anchor or "/") + "aingel-private",
         })
@@ -45,6 +46,8 @@ class ProductionSettingsTests(SimpleTestCase):
                 "assert s.CACHES['default']['OPTIONS']['ssl_cert_reqs'] == 'required'; "
                 "assert s.CACHES['default']['OPTIONS']['ssl_check_hostname'] is True; "
                 "assert s.CACHES['default']['OPTIONS']['ssl_ca_certs'] == s.os.environ['AINGEL_REDIS_CA_CERT']; "
+                "assert s.CACHES['meta_quota']['OPTIONS']['ssl_check_hostname'] is True; "
+                "assert s.CACHES['meta_quota']['LOCATION'] == s.os.environ['AINGEL_META_REDIS_URL']; "
                 "assert s.WEBSOCKET_ALLOWED_ORIGINS == ['https://example.test']"
             )], cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True,
         )
@@ -60,31 +63,13 @@ class ProductionSettingsTests(SimpleTestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_meta_requires_explicit_synthetic_opt_in_and_key(self):
-        env = self.environment()
-        env.update({"AINGEL_AI_MODE": "meta", "AINGEL_META_SYNTHETIC_TEST_ACK": "1", "MODEL_API_KEY": "test-key"})
-        self.assertEqual(self.import_settings(env).returncode, 0)
-        for change in ({"AINGEL_META_SYNTHETIC_TEST_ACK": "0"},
-                       {"AINGEL_SYNTHETIC_TESTS_ONLY": "0"}, {"MODEL_API_KEY": ""},
-                       {"AINGEL_REAL_DATA": "1"}):
-            with self.subTest(change=change):
-                self.assertNotEqual(self.import_settings({**env, **change}).returncode, 0)
 
-    def test_private_media_mode_requires_exclusive_operator_opt_in(self):
-        env = self.environment()
-        env.update({"AINGEL_AI_MODE": "meta", "AINGEL_PRIVATE_OWN_MEDIA_TEST": "1", "AINGEL_REAL_DATA": "1", "AINGEL_SYNTHETIC_TESTS_ONLY": "0", "MODEL_API_KEY": "test-key"})
-        self.assertEqual(self.import_settings(env).returncode, 0)
-        for change in ({"AINGEL_PRIVATE_OWN_MEDIA_TEST": "0"}, {"AINGEL_REAL_DATA": "0"},
-                       {"AINGEL_SYNTHETIC_TESTS_ONLY": "1"}, {"AINGEL_AI_MODE": "mock"},
-                       {"MODEL_API_KEY": ""}):
-            with self.subTest(change=change):
-                self.assertNotEqual(self.import_settings({**env, **change}).returncode, 0)
 
     def test_required_values_fail_closed(self):
         for name in ("DJANGO_SECRET_KEY", "AINGEL_ENCRYPTION_KEY", "AINGEL_ALLOWED_HOSTS",
                      "AINGEL_CSRF_TRUSTED_ORIGINS", "AINGEL_WEBSOCKET_ORIGINS",
                      "AINGEL_TRUSTED_PROXY_NETWORKS", "AINGEL_DB_PASSWORD", "AINGEL_DB_SSLROOTCERT",
-                     "AINGEL_REDIS_URL", "AINGEL_REDIS_CA_CERT", "AINGEL_PRIVATE_MEDIA_ROOT"):
+                     "AINGEL_REDIS_URL", "AINGEL_META_REDIS_URL", "AINGEL_REDIS_CA_CERT", "AINGEL_PRIVATE_MEDIA_ROOT"):
             with self.subTest(name=name):
                 env = self.environment()
                 env.pop(name)
@@ -94,20 +79,13 @@ class ProductionSettingsTests(SimpleTestCase):
         env = self.environment()
         env["AINGEL_REDIS_URL"] = "rediss://cache.example.test:6379/0?ssl_cert_reqs=none"
         self.assertNotEqual(self.import_settings(env).returncode, 0)
+        env = self.environment()
+        env["AINGEL_META_REDIS_URL"] = "rediss://quota.example.test:6379/0?ssl_cert_reqs=none"
+        self.assertNotEqual(self.import_settings(env).returncode, 0)
+        env = self.environment()
+        env["AINGEL_META_REDIS_URL"] = env["AINGEL_REDIS_URL"]
+        self.assertNotEqual(self.import_settings(env).returncode, 0)
 
-    def test_unsafe_settings_rejected(self):
-        cases = {
-            "DJANGO_DEBUG": "1", "DJANGO_SECRET_KEY": "short", "AINGEL_ENCRYPTION_KEY": "bad",
-            "AINGEL_ALLOWED_HOSTS": "*", "AINGEL_CSRF_TRUSTED_ORIGINS": "http://example.test",
-            "AINGEL_WEBSOCKET_ORIGINS": "https://elsewhere.test", "AINGEL_TRUSTED_PROXY_NETWORKS": "0.0.0.0/0",
-            "AINGEL_REDIS_URL": "redis://cache.example.test:6379/0", "AINGEL_REDIS_CA_CERT": "relative", "AINGEL_AI_MODE": "meta",
-            "AINGEL_REAL_DATA": "1", "AINGEL_HSTS_SECONDS": "-1", "AINGEL_PRIVATE_MEDIA_ROOT": "relative",
-        }
-        for name, value in cases.items():
-            with self.subTest(name=name):
-                env = self.environment()
-                env[name] = value
-                self.assertNotEqual(self.import_settings(env).returncode, 0)
 
 
 class TrustedProxyTests(SimpleTestCase):

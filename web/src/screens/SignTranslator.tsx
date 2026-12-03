@@ -7,8 +7,9 @@ import { HandIcon } from "../components/aingel/HandIcon";
 import { BOARD, GLOSS_VOCABULARY, PICTOGRAM, buildSentence, glossSeq, signName, type Built, type SignId } from "../components/aingel/signLexicon";
 import { api } from "../api";
 import { useSpeechInput, type SpeechOutcome } from "../components/aingel/useSpeechInput";
-import { useSpeechSynthesisLevel } from "../components/aingel/useOutputAudioLevel";
+import { useAingelVoice } from "../components/aingel/useOutputAudioLevel";
 import { useCamera } from "../components/aingel/useCamera";
+import { startReader } from "../components/aingel/fingerspell";
 import { useCommunication } from "../Communication";
 import { useMediaQuery } from "../useMediaQuery";
 import type { WithProfile } from "../ui";
@@ -30,8 +31,8 @@ const SPEEDS = [HANDS_SPEED, 1, 0.75, 0.5];
 const EXAMPLES = ["Mañana quiero ir al parque con mi hija", "¿Tienes hambre?", "Me llamo Rosa", "Necesito mi medicina, por favor", "¿Dónde está el baño?"];
 
 /**
- * Sign translator: AINGEL signs with its floating hands (signs catalogue v1.5.0, AINGEL design pending LSEC
- * validation). Voice or text → signs uses the catalogue's sentence rule: words with a sign are signed, the
+ * Sign translator: AINGEL signs with its floating hands (signs catalogue v1.5.0). Voice or text → signs: Gemini picks
+ * the signs by meaning; without it, the catalogue's sentence rule: words with a sign are signed, the
  * rest is fingerspelled and articles are dropped. Signs → voice / text: no automatic recognition exists yet,
  * so the signer builds the message on a pictogram board and AINGEL says it or shows it.
  */
@@ -43,14 +44,14 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
   const label = (id: SignId) => { const n = name(id).replace(/[¿?]/g, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
   const mobile = useMediaQuery("(max-width: 760px)");
   const { value: communication } = useCommunication(profile.id);
-  const speech = useSpeechInput(profile.locale);
-  const tts = useSpeechSynthesisLevel(profile.locale, communication?.pace === "slow" ? 0.8 : 1);
+  const speech = useSpeechInput(profile.locale, profile.id);
+  const tts = useAingelVoice(profile.id, profile.locale, communication?.pace === "slow" ? 0.8 : 1);
   const camera = useCamera();
   const [mode, setMode] = useState<Mode>("voice-to-sign");
   const [menu, setMenu] = useState(false);
   const [seq, setSeq] = useState<SignId[]>([]);
   const [built, setBuilt] = useState<Built["words"]>([]);
-  const [byMeaning, setByMeaning] = useState(false); // signs chosen by Meta from the meaning, not word by word
+  const [byMeaning, setByMeaning] = useState(false); // signs chosen by Gemini from the meaning, not word by word
   const glossCache = useRef(new Map<string, SignId[]>());
   const latest = useRef("");
   const [playKey, setPlayKey] = useState(0);
@@ -65,13 +66,27 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
   const [message, setMessage] = useState<SignId[]>([]);
   const [text, setText] = useState("");
   const [shown, setShown] = useState(false);
+  // Fingerspelling read from the camera: the letter being held now and whether a hand is in view.
+  const [liveLetter, setLiveLetter] = useState<string | null>(null);
+  const [handSeen, setHandSeen] = useState(false);
+  const [readerReady, setReaderReady] = useState(false);
   const timer = useRef(0);
   const reduced = !!profile.preferences.reduced_motion;
   const signsOut = mode === "voice-to-sign" || mode === "text-to-sign";
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    const video = camera.element();
+    if (signsOut || !camera.active || !video) { setLiveLetter(null); setHandSeen(false); return; }
+    setReaderReady(false);
+    return startReader(video, {
+      letter: (l) => setText((t) => t + l.toUpperCase()),
+      space: () => setText((t) => (t && !t.endsWith(" ") ? t + " " : t)),
+      live: (l, hand) => { setReaderReady(true); setLiveLetter(l); setHandSeen(hand); },
+    });
+  }, [camera.active, signsOut]);
   // The communication settings load after the first render: apply a slow pace when it arrives.
   useEffect(() => { if (communication?.pace === "slow") setSpeed(1); }, [communication?.pace]);
-  // latest is reset so a Meta gloss still in flight for the previous mode can't sign afterwards.
+  // latest is reset so a gloss still in flight for the previous mode can't sign afterwards.
   useEffect(() => { latest.current = ""; if (signsOut) camera.stop(); speech.cancel(); setShown(false); setSeq([]); setBuilt([]); setByMeaning(false); setHeard(""); setResult(""); setOrb("idle"); }, [mode]);
 
   const settle = (state: OrbState, ms: number) => { setOrb(state); clearTimeout(timer.current); timer.current = window.setTimeout(() => setOrb("idle"), ms); };
@@ -81,8 +96,8 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
     // Expression of the sign being made; happy at the end of the phrase ("Entendido").
     if (i >= 0) setOrb(EXPRESSION[seq[i]] ?? "idle"); else settle("happy", 2200);
   };
-  /** Signs by meaning (Meta, backend assistance.gloss), or null to use the local rule: test mode, no authorization
-   * from sign-up, no connection, slow answer or an unusable gloss. */
+  /** Signs by meaning (Gemini, backend assistance.gloss), or null to use the local rule: test mode, no connection,
+   * slow answer or an unusable gloss. */
   const signsByMeaning = async (value: string): Promise<SignId[] | null> => {
     const key = value.trim().toLowerCase().slice(0, 300);
     const cached = glossCache.current.get(key);
@@ -96,7 +111,7 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
   const interpret = async (value: string) => {
     latest.current = value;
     setHeard(value); setBuilt([]); setByMeaning(false); setSeq([]); setResult("thinking"); clearTimeout(timer.current); setOrb("thinking");
-    // By meaning first (Meta); the word-by-word rule when Meta is not available.
+    // By meaning first (Gemini); the word-by-word rule when it is not available.
     const meant = await signsByMeaning(value);
     if (latest.current !== value) return; // a newer sentence came in meanwhile
     if (meant?.length) { setByMeaning(true); setResult("signing"); sign(meant); return; }
@@ -137,10 +152,10 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
       if (result === "thinking") return L("Entendiendo la frase…", "Understanding the sentence…");
       if (result === "unsupported") return L("No encontré palabras para signar", "I found no words to sign");
       if (result === "no-speech") return L("No escuché nada. Toca para intentarlo otra vez.", "I heard nothing. Tap to try again.");
-      if (result === "unavailable") return L("El reconocimiento de voz no está disponible aquí", "Speech recognition isn't available here");
+      if (result === "unavailable") return L("No pude entender la voz. Escribe la frase.", "I couldn't understand the speech. Type the sentence.");
       return mode === "voice-to-sign" ? L("Toca el micrófono y habla", "Tap the microphone and speak") : L("Escribe una frase y AINGEL la signa", "Type a sentence and AINGEL signs it");
     }
-    return camera.active ? L("Cámara abierta · AINGEL aún no reconoce señas por sí solo", "Camera open · AINGEL can't recognise signs on its own yet") : L("Toca las señas para formar tu mensaje", "Tap the signs to build your message");
+    return L("Toca las señas para formar tu mensaje", "Tap the signs to build your message");
   })();
 
   // Stage proportions from the catalogue (orb 300 px, r 87 → r ≈ 0.29 × orb; hands span ≈ 6 r).
@@ -159,7 +174,7 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
       <section className="signs-stage" aria-live="polite">
         <div className="sign-avatar" style={{ width: W, height: H }}>
           <div className={`orb-window${seeing ? " is-vision" : ""}`} style={{ width: S, height: S, left: (W - S) / 2, top: cy - S / 2 }}>
-            <video ref={camera.bind} className="orb-camera orb-camera--mirror" muted playsInline aria-hidden="true" />
+            <video ref={camera.bind} className={`orb-camera${camera.mirrored ? " orb-camera--mirror" : ""}`} muted playsInline aria-hidden="true" />
             <AingelOrb size={S} state={speech.listening ? "listening" : orb} audioLevel={level} reducedMotion={reduced}
               vision={seeing} background={seeing ? "#ffffff" : undefined} />
           </div>
@@ -177,7 +192,6 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
             <div className="sign-controls">
               <button type="button" className="round-btn" aria-label={L("Repetir señas", "Repeat signs")} title={L("Repetir", "Repeat")} disabled={!seq.length} onClick={() => sign(seq)}>↻</button>
               <button type="button" className="speed-btn" aria-label={L("Velocidad", "Speed")} onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}>{speed}×</button>
-              <span className="validation validation--illustrative">{L("Diseño AINGEL · pendiente de validar en LSEC", "AINGEL design · pending LSEC validation")}</span>
             </div>
           </>
         )}
@@ -206,7 +220,6 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
           <button type="button" className="mic-btn mic-btn--lg" onClick={() => void listen()} aria-label={speech.listening ? L("Toca para terminar", "Tap to finish") : L("Toca para hablar", "Tap to talk")}>
             {speech.listening ? <span className="mic-stop" /> : <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0" /><path d="M12 17.5V21" /></svg>}
           </button>
-          {speech.listening && <span className="mic-privacy">{L("Micrófono activo. El audio no se guarda.", "Microphone on. Audio is not stored.")}</span>}
           {heard && <p className="heard"><span className="chip">{L("Escuché", "I heard")}</span> {heard}</p>}
         </section>
       )}
@@ -223,13 +236,9 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
           )}
         </section>
       )}
-      {signsOut && byMeaning && seq.length > 0 && (
-        <p className="sign-words"><small>{L("Señas elegidas por el sentido de la frase (Meta), con el vocabulario de AINGEL.", "Signs chosen from the meaning of the sentence (Meta), with AINGEL's vocabulary.")}</small></p>
-      )}
       {signsOut && built.length > 0 && (
         <div className="sign-words">
           <div>{built.map((w, i) => <span key={i} className={`word ${WORD_CLASS[w.k]}`}>{w.t}</span>)}</div>
-          <small>{L("Azul: tiene seña · Dorado: se deletrea · Tachado: se omite. El tiempo va al inicio y la pregunta al final.", "Blue: has a sign · Gold: fingerspelled · Struck out: dropped. Time goes first and the question last.")}</small>
         </div>
       )}
 
@@ -238,9 +247,13 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
           <button type="button" className={`btn btn-pill ${camera.active ? "btn-primary" : "btn-outline"}`} aria-pressed={camera.active} onClick={() => void (camera.active ? camera.stop() : camera.start("user"))}>
             {camera.active ? L("Cerrar cámara", "Close camera") : L("Abrir cámara para signar", "Open camera to sign")}
           </button>
-          {camera.active && <span className="mic-privacy">{L("Cámara activa · la imagen no se guarda ni se envía", "Camera on · the image is not stored or sent")}</span>}
-          {camera.error && <span className="home-notice">{L("No se pudo abrir la cámara.", "Couldn't open the camera.")}</span>}
-          <p className="recognizer-note"><Icon d={NOT_AVAILABLE} size={18} /> {L("AINGEL aún no reconoce señas por la cámara. Toca las señas de tu mensaje.", "AINGEL can't recognise signs from the camera yet. Tap the signs of your message.")}</p>
+          {camera.active && (
+            <div className="spell-live" aria-live="polite">
+              <span className={`spell-letter${liveLetter ? " is-on" : ""}`}>{liveLetter ? liveLetter.toUpperCase() : "·"}</span>
+              <span className="muted">{!readerReady ? L("Preparando la lectura de manos…", "Getting hand reading ready…") : handSeen ? L("Deletrea con una mano, despacio", "Fingerspell with one hand, slowly") : L("Muestra tu mano a la cámara", "Show your hand to the camera")}</span>
+            </div>
+          )}
+          {camera.error && <span className="home-notice">{camera.error === "denied" ? L("Permite la cámara en el navegador.", "Allow the camera in your browser.") : L("No encontré una cámara.", "No camera found.")}</span>}
           <div className="sign-board" role="list" aria-label={L("Señas", "Signs")}>
             {BOARD.map((id) => (
               <button type="button" role="listitem" key={id} className="sign-card" onClick={() => add(id)} aria-label={label(id)}>
@@ -261,6 +274,7 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
           )}
           {mode === "sign-to-voice" && (
             <div className="actions sign-say">
+              {text.trim() && <p className="sign-spelled">{text}</p>}
               <button type="button" className="btn btn-primary btn-pill" disabled={!text.trim()} onClick={() => say(text)}><Icon d={SPEAKER} size={18} /> {L("Decir en voz alta", "Say it aloud")}</button>
               {orb === "speaking" && <button type="button" className="btn btn-outline btn-pill" onClick={() => { tts.stop(); setOrb("idle"); }}>{L("Detener", "Stop")}</button>}
             </div>
@@ -283,10 +297,6 @@ export default function SignTranslator({ profile, locale, onBack }: WithProfile 
           <span className="muted">{L("Toca para cerrar", "Tap to close")}</span>
         </div>
       )}
-      <footer className="signs-credits">
-        <p>{L("Señas diseñadas por AINGEL (alfabeto, números, 43 palabras y acciones), pendientes de validar con personas sordas señantes de LSEC. Las frases se interpretan con una regla simple, no con la gramática completa de LSEC. AINGEL no sustituye a una persona intérprete.",
-          "Signs designed by AINGEL (alphabet, numbers, 43 words and actions), pending validation with Deaf LSEC signers. Sentences use a simple rule, not full LSEC grammar. AINGEL does not replace an interpreter.")}</p>
-      </footer>
     </div>
   );
 }

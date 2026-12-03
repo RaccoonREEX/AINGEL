@@ -44,7 +44,6 @@ export default function CompanionChat({
     <section className="panel">
       <h2>{t("chatTitle")}</h2>
       <p>{t("chatIntro")}</p>
-      <p className="callout">{t("chatPrivacy")}</p>
       {topic ? (
         <p>
           {t("chatSelectedSource")}: {topic.title}{" "}

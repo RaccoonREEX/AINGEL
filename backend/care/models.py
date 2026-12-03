@@ -164,3 +164,19 @@ class FamilyFace(models.Model):
     consent_version = models.CharField(max_length=30, default="family-face-v1")
     consented_at = models.DateTimeField(auto_now=True)
     expires_at = models.DateTimeField()
+
+
+class KnownFace(models.Model):
+    """Someone AINGEL can recognise for this profile (family, friends, carers, or the person themself).
+    Only the encrypted face templates are kept, never the photos."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="known_faces")
+    display_name = models.CharField(max_length=100)
+    relationship = models.CharField(max_length=80, blank=True)
+    is_self = models.BooleanField(default=False)
+    embedding_encrypted = models.TextField()
+    sample_count = models.PositiveSmallIntegerField(default=0)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
