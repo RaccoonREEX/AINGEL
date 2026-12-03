@@ -68,6 +68,9 @@ This is not a release and must not be merged or deployed in its current state.
   These failures must be resolved without weakening privacy controls.
 - Full run after the provider and extension changes: 415 tests, 8 failures, 15 errors and 7 skips; the same
   categories remain unresolved. This is not a passing release test.
+- A later full-suite rerun was stopped before completion because the Windows host had almost no free virtual
+  memory; the partial output already contained unresolved Gemini/agent failures. It is not a test pass and must
+  be rerun after memory is available. Focused checks above were run separately.
 - 2026-12-03: a fresh PostgreSQL custom-format backup was created with root-only permissions under
   `/opt/apps/aingel-private/restore-validation-eay1DogH/postgres.dump`. `pg_restore --exit-on-error` succeeded
   in a PostgreSQL 16 container on an internal-only network with no published ports and tmpfs storage. Counts of
