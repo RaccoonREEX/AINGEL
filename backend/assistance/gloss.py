@@ -108,13 +108,10 @@ def valid_gloss(signs, vocabulary):
     return gloss
 
 
-@api_view(["POST"])
-@throttle_classes([GlossRate])
-def gloss(request, profile_id):
-    if denial := meta_account_denial(request.user):
+def gloss_for_profile(user, profile, data):
+    """Apply the same authorization and revocation checks to every signing client."""
+    if denial := meta_account_denial(user):
         return Response({"error": denial}, status=403)
-    profile = access(request.user, profile_id)
-    data = request.data
     if not isinstance(data, dict) or set(data) != {"text", "vocabulary"}:
         return Response({"error": "gloss_request_invalid"}, status=400)
     text = data["text"].strip() if isinstance(data["text"], str) else ""
@@ -138,5 +135,14 @@ def gloss(request, profile_id):
     if signs is None:
         return Response({"error": "gloss_invalid"}, status=503)
     # Neither the sentence nor the signs are written to the audit trail.
-    audit(profile, request.user, "signs.gloss")
+    audit(profile, user, "signs.gloss")
     return Response({"mode": "meta", "model": result["model"], "gloss": signs, "latency_ms": result.get("latency_ms")})
+
+
+@api_view(["POST"])
+@throttle_classes([GlossRate])
+def gloss(request, profile_id):
+    # Keep the account check before profile lookup to preserve existing denial behavior.
+    if denial := meta_account_denial(request.user):
+        return Response({"error": denial}, status=403)
+    return gloss_for_profile(request.user, access(request.user, profile_id), request.data)

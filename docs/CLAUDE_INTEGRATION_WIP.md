@@ -23,8 +23,9 @@ This is not a release and must not be merged or deployed in its current state.
   rejected immediately after revocation or profile-access removal. Pairing uses expiring database challenges,
   atomic row locks, single approval and single token delivery, without storing bearer/device secrets. It limits
   approval attempts and handles random-code collisions without overwriting another challenge. The list/revoke
-  view and agent routes are not exposed: PostgreSQL concurrency/security review and consent integration remain,
-  and extension gloss fails closed. Existing older tokens are rejected.
+  view and agent routes are not exposed: PostgreSQL concurrency/security review and consent integration remain.
+  Extension gloss now shares the web's Meta eligibility, purpose-specific consent and revocation checks.
+  Existing older tokens are rejected.
 - `assistance.test_integration_guards` verifies these two fail-closed behaviors.
 
 ## Verification performed
@@ -39,6 +40,8 @@ This is not a release and must not be merged or deployed in its current state.
 - Pairing, extension grants and provider/biometric guards: 16 checks passed on SQLite; row-lock concurrency
   remains to be verified on PostgreSQL before use. New migration `assistance.0004_agentpairing` is not applied
   in production.
+- Web/extension gloss and grant checks: 11 passed, including refusal before provider access without consent and
+  discarding a response when consent is revoked during the request. The extension route is not yet exposed.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
   not a device or staging end-to-end test, and the conflicted Claude Android changes are not fully integrated.
 - Desktop core checks: 101 passed, including capture privacy; no backend was supplied, so server integration

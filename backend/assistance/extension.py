@@ -18,7 +18,7 @@ from rest_framework.throttling import UserRateThrottle
 from care.permissions import access
 
 from .gemini import AIUnavailable, ai_mode, generate
-from .gloss import MAX_TEXT, clean_vocabulary
+from .gloss import gloss_for_profile
 from .models import ExtensionGrant
 
 SALT = "aingel-extension"
@@ -110,15 +110,7 @@ def ext_hello(request):
 @throttle_classes([ExtensionRate])
 @parser_classes([JSONParser])
 def ext_gloss(request):
-    profile_of(request)
-    data = request.data if isinstance(request.data, dict) else {}
-    text = data.get("text").strip() if isinstance(data.get("text"), str) else ""
-    vocabulary = clean_vocabulary(data.get("vocabulary"))
-    if not text or len(text) > MAX_TEXT or vocabulary is None:
-        return Response({"error": "gloss_request_invalid"}, status=400)
-    # The old extension expected a helper removed by the current consent-aware
-    # implementation. Fail closed until this route is integrated with that flow.
-    return Response({"error": "extension_gloss_unavailable"}, status=503)
+    return gloss_for_profile(request.user, profile_of(request), request.data)
 
 
 def transcribe_upload(request, profile):
