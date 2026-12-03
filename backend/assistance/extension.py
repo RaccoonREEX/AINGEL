@@ -5,6 +5,7 @@ the extension; requests carry it as `Authorization: Bearer <token>`. Tokens are 
 import base64
 from datetime import timedelta
 
+from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
@@ -115,6 +116,8 @@ def ext_gloss(request):
 
 def transcribe_upload(request, profile):
     """Speech in an uploaded clip (webm/ogg/mp4/wav…) → text with Gemini. Empty text when nobody spoke."""
+    if settings.PRODUCTION:
+        return Response({"error": "extension_transcription_unavailable"}, status=503)
     upload = request.FILES.get("audio")
     if not upload or upload.size > MAX_AUDIO:
         return Response({"error": "audio_invalid"}, status=400)

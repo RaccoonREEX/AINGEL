@@ -10,6 +10,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from assistance.live import LiveConsumer
 from assistance.gemini import AIUnavailable, generate
+from assistance.agent import ext_look, ext_converse
 from assistance.meta_quota import MetaQuotaError
 from assistance.voice import VoiceUnavailable, synthesize, voice_configured
 from care.faces import FaceRecognitionDisabled
@@ -17,6 +18,27 @@ from care.people import identify, identify_view, people, scan_check
 
 
 class IntegrationGuardTests(SimpleTestCase):
+    @override_settings(PRODUCTION=True)
+    def test_unintegrated_agent_paths_refuse_before_capture_or_provider_access(self):
+        factory = APIRequestFactory()
+        user = type("User", (), {"is_authenticated": True, "is_active": True, "pk": 123})()
+        with patch("assistance.agent.normalize_image") as normalize, \
+             patch("assistance.agent.locate_object") as locate, \
+             patch("assistance.agent.converse") as converse:
+            look = factory.post("/", {"image": b"synthetic"}, format="multipart")
+            force_authenticate(look, user=user)
+            response = ext_look(look)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.data["error"], "agent_screen_unavailable")
+            talk = factory.post("/", {"text": "synthetic"}, format="json")
+            force_authenticate(talk, user=user)
+            response = ext_converse(talk)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.data["error"], "agent_conversation_unavailable")
+            normalize.assert_not_called()
+            locate.assert_not_called()
+            converse.assert_not_called()
+
     @override_settings(PRODUCTION=True)
     @patch.dict("os.environ", {"ELEVENLABS_API_KEY": "synthetic-key", "ELEVENLABS_VOICE_ID": "synthetic-id"})
     def test_elevenlabs_is_not_advertised_or_contacted_in_production(self):

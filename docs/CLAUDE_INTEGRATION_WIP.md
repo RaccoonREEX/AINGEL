@@ -18,6 +18,9 @@ This is not a release and must not be merged or deployed in its current state.
 - REST Gemini and ElevenLabs are also blocked at the provider boundary in production; ElevenLabs is not
   advertised as configured. New facial capture views reject production requests before handling images even if
   the biometric switch is mistakenly enabled. These guards are intentionally stricter than the finished design.
+- The legacy agent screen/conversation endpoints and Gemini audio transcription explicitly reject production
+  requests before reading uploads or forwarding content. Their routes remain unexposed until adapted to the
+  existing consent, revocation and synthetic-only policies. These are pending integrations, not finished features.
 - Each Gemini HTTP retry reserves a separate call, and new endpoint throttle scopes now have configured rates.
 - Extension/desktop bearer tokens now have database-backed individual grants, expire after 30 days and are
   rejected immediately after revocation or profile-access removal. Pairing uses expiring database challenges,
@@ -47,6 +50,8 @@ This is not a release and must not be merged or deployed in its current state.
   allowed both PostgreSQL concurrency checks to pass. The synthetic-only server was stopped afterward.
 - Web/extension gloss and grant checks: 11 passed, including refusal before provider access without consent and
   discarding a response when consent is revoked during the request. The extension route is not yet exposed.
+- A combined run of provider/agent guards and gloss/grant regression checks passed 19 tests; the new agent
+  guards were verified to reject before image normalization or model invocation.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
   not a device or staging end-to-end test, and the conflicted Claude Android changes are not fully integrated.
 - Desktop core checks: 101 passed, including capture privacy; no backend was supplied, so server integration

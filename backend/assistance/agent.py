@@ -10,6 +10,7 @@ import os
 import secrets
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -154,6 +155,8 @@ def pair_poll(request):
 @parser_classes([JSONParser])
 def ext_converse(request):
     """One spoken turn: the agent sends what the person said, the recent turns and the window in front."""
+    if settings.PRODUCTION:
+        return Response({"error": "agent_conversation_unavailable"}, status=503)
     profile = profile_of(request)
     data = request.data if isinstance(request.data, dict) else {}
     text = data.get("text").strip() if isinstance(data.get("text"), str) else ""
@@ -202,6 +205,10 @@ def ext_voice(request):
 @parser_classes([MultiPartParser])
 def ext_look(request):
     """A screenshot of the person's screen: described (kind screen or drawing), or searched for something to click."""
+    # This older endpoint has not yet been integrated with screen-specific consent,
+    # revocation and the synthetic-only policy. Refuse before reading the upload.
+    if settings.PRODUCTION:
+        return Response({"error": "agent_screen_unavailable"}, status=503)
     profile = profile_of(request)
     upload = request.FILES.get("image")
     if not upload:
