@@ -70,6 +70,15 @@ class IntegrationGuardTests(SimpleTestCase):
 
     @override_settings(PRODUCTION=True)
     @patch.dict("os.environ", {"AINGEL_FACE_RECOGNITION_ENABLED": "1"})
+    def test_identify_is_unavailable_in_production_even_if_switch_is_enabled(self):
+        with patch("care.people.candidates_for") as candidates, patch("care.people.embeddings") as embeddings:
+            with self.assertRaises(FaceRecognitionDisabled):
+                identify(object(), b"synthetic")
+            candidates.assert_not_called()
+            embeddings.assert_not_called()
+
+    @override_settings(PRODUCTION=True)
+    @patch.dict("os.environ", {"AINGEL_FACE_RECOGNITION_ENABLED": "1"})
     def test_new_face_capture_views_remain_closed_even_if_switch_is_enabled(self):
         factory = APIRequestFactory()
         user = type("User", (), {"is_authenticated": True, "is_active": True, "pk": 42})()

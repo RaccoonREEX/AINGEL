@@ -25,7 +25,9 @@ This is not a release and must not be merged or deployed in its current state.
 
 - `manage.py makemigrations --check --dry-run`: passed on the local development environment.
 - `manage.py test assistance.test_integration_guards`: 2 passed.
-- Provider/face guard and Gemini client/fallback checks after hardening: 14 passed.
+- Provider/face guard and Gemini client/fallback checks after hardening: 15 passed.
+- A separate regression run of facial hotfix, account security, consent, Meta access, private media,
+  conversation and the new guard tests passed all 65 tests.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
   not a device or staging end-to-end test, and the conflicted Claude Android changes are not fully integrated.
 - `npm run build`: passed after restoring the missing MediaPipe dependency; bundle-size warnings remain.
