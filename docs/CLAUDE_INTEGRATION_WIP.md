@@ -22,6 +22,10 @@ This is not a release and must not be merged or deployed in its current state.
 - `manage.py makemigrations --check --dry-run`: passed on the local development environment.
 - `manage.py test assistance.test_integration_guards`: 2 passed.
 - `npm run build`: passed after restoring the missing MediaPipe dependency; bundle-size warnings remain.
+- The nine existing web script checks passed. Initially the sign-registry check failed because Claude's
+  hand-rotation change altered the animation fingerprints. The previously shipped rotation was restored,
+  preserving the registry's fingerprints; the altered rotation still needs separate review before use.
+  The registry currently reports 81 signs and zero reviewed.
 - Initial full backend run: 376 tests, 2 failures, 3 errors, 7 skipped. One error was an import for
   `parse_boxes`, now added; the other failures exposed unintegrated people features.
 - Subsequent targeted Gemini/people/guard run: 36 tests, 8 failures, 15 errors. These cover missing routes,
