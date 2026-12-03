@@ -11,6 +11,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from assistance.live import LiveConsumer
 from assistance.gemini import AIUnavailable, generate
 from assistance.agent import ext_look, ext_converse
+from assistance.extension import transcribe_upload
 from assistance.meta_quota import MetaQuotaError
 from assistance.voice import VoiceUnavailable, synthesize, voice_configured
 from care.faces import FaceRecognitionDisabled
@@ -18,6 +19,15 @@ from care.people import identify, identify_view, people, scan_check
 
 
 class IntegrationGuardTests(SimpleTestCase):
+    @override_settings(PRODUCTION=True)
+    def test_unintegrated_transcription_refuses_before_reading_audio(self):
+        # A bare object has no FILES attribute: this proves the upload is not accessed.
+        with patch("assistance.extension.generate") as generate:
+            response = transcribe_upload(object(), object())
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.data["error"], "extension_transcription_unavailable")
+            generate.assert_not_called()
+
     @override_settings(PRODUCTION=True)
     def test_unintegrated_agent_paths_refuse_before_capture_or_provider_access(self):
         factory = APIRequestFactory()
