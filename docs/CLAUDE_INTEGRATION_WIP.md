@@ -56,6 +56,13 @@ This is not a release and must not be merged or deployed in its current state.
   public tables, migration records, users and profiles matched production at verification. The disposable
   container and network were removed afterward; the backup remains. This checks restoration, not the new
   migrations or rollback after deploying; repeat a fresh backup immediately before any eventual deployment.
+- A separate empty synthetic PostgreSQL 16 container `aingel-claude-pg-20261203` was created on internal network
+  `aingel-claude-migrate-20261203`, with no published ports and tmpfs storage. A private read-only-code staging
+  checkout was prepared under `/opt/apps/aingel-private/claude-validation-20261203`. Edge's terminal page then
+  failed with an out-of-memory error while launching the migration command: its execution and result are unknown.
+  Reconnect, inspect the isolated container and its logs/status without touching production, complete the migration
+  test if necessary, and stop/remove only that disposable container and network when finished. The checkout is
+  separate from production. No real production data were loaded into the synthetic database.
 
 ## Remaining work
 
