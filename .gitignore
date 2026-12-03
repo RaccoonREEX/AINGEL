@@ -43,8 +43,10 @@ datasets/
 *.mp4
 *.mov
 
-# AINGEL for Windows: build output (published separately, see agent/README.md)
-agent/.build-venv/
-agent/dist/
-agent/aingel/_build.py
+# AINGEL Desktop (.NET) build output
+desktop/**/bin/
+desktop/**/obj/
+desktop/dist/
+desktop/obj-installer/
+desktop/dist-installer/
 web/public/downloads/

@@ -1,0 +1,37 @@
+# Claude integration: work in progress, not deployable
+
+The original uncommitted changes are preserved in the original working tree and in local commit `83f4b0e`.
+This branch merges those changes with `origin/main` at `43eb0b0`. Conflicting files were provisionally resolved
+in favour of `main`; therefore several Claude features are not yet wired up and must be integrated individually.
+This is not a release and must not be merged or deployed in its current state.
+
+## Safety and migration work
+
+- The new `KnownFace` migration is `0011_known_face`, based on `0010_account_territory`, and
+  `makemigrations --check --dry-run` reports no missing model migrations. A PostgreSQL restore and upgrade test
+  is still required before deployment.
+- `LiveConsumer` rejects production connections before contacting Gemini. That restriction must remain until
+  provider-specific consent and revocation, real-media restrictions and global/account/budget quotas are
+  implemented and tested. It intentionally leaves live conversation unavailable in production.
+- `care.people.identify` checks the existing global biometric switch before reading templates or running OpenCV.
+  The new people endpoints are not wired up. Their full consent/revocation design is still required.
+- `assistance.test_integration_guards` verifies these two fail-closed behaviors.
+
+## Verification performed
+
+- `manage.py makemigrations --check --dry-run`: passed on the local development environment.
+- `manage.py test assistance.test_integration_guards`: 2 passed.
+- `npm run build`: passed after restoring the missing MediaPipe dependency; bundle-size warnings remain.
+- Initial full backend run: 376 tests, 2 failures, 3 errors, 7 skipped. One error was an import for
+  `parse_boxes`, now added; the other failures exposed unintegrated people features.
+- Subsequent targeted Gemini/people/guard run: 36 tests, 8 failures, 15 errors. These cover missing routes,
+  incompatible conversation and desktop/browser actions, and tests expecting operation without consent.
+  These failures must be resolved without weakening privacy controls.
+
+## Remaining work
+
+Reconcile the conflicted web and Android changes, provider integrations, agent and extension routes and all
+associated tests; implement and test proper consent, revocation, media restrictions and per-account/budget
+limits; run the complete backend and web suites and Android/Desktop tests; restore a production backup in a
+protected isolated environment; test staging end to end, then prepare backup, rollback and controlled deployment.
+Do not use this branch to migrate or restart production.

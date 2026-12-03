@@ -11,20 +11,31 @@ from django.core.cache import cache
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
-from care.consent import meta_allowed, meta_user_allowed, private_media_allowed, synthetic_allowed
+from care.consent import meta_account_denial, meta_allowed, private_media_allowed, still_current
 from care.permissions import access
+from care.territory import country_from_scope
+from . import usage
 from .meta_quota import MetaQuotaError, reserve_meta_call
+
+VOICE = "muse-voice-transcribe-1.0"
+BYTES_PER_SECOND = 48000  # PCM16 mono at 24 kHz, as declared to Meta (audioEncoding)
 
 
 class CaptionConsumer(AsyncWebsocketConsumer):
     @database_sync_to_async
-    def profile_allows(self, profile_id, private_test=False):
+    def profile_allows(self, profile_id, private_test=False, kind="audio"):
+        """[kind]: «audio» for the person's own microphone, «meeting_audio» for the computer's audio (AINGEL Desktop),
+        which may hold other people's voices and has its own purpose (care.consent.meta_meeting_audio)."""
         if not isinstance(profile_id, str):
             return False
         try:
             user = self.scope["user"]
             profile = access(user, profile_id)
-            return private_media_allowed(profile, user, "audio", private_test) or meta_allowed(profile, "audio")
+            allowed = private_media_allowed(profile, user, kind, private_test) or meta_allowed(profile, kind)
+            if allowed:
+                # Re-checked while streaming: a revocation ends the session (receive).
+                self.consent_profile, self.consent_epoch = profile, profile.consent_epoch
+            return allowed
         except Exception:
             return False
 
@@ -35,6 +46,11 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         self.lease = False
         self.ended = False
         self.bytes_sent = 0
+        self.bytes_forwarded = 0
+        self.billed_kind = None
+        self.consent_profile = None
+        self.consent_epoch = None
+        self.consent_checked = 0.0
         user = self.scope.get("user")
         if not user or not user.is_authenticated or not user.is_active:
             await self.close(code=4401)
@@ -85,8 +101,14 @@ class CaptionConsumer(AsyncWebsocketConsumer):
             ):
                 await self.fail("audio_rate_exceeded")
                 return
+            if self.consent_profile is not None and time.monotonic() - self.consent_checked > 5:
+                self.consent_checked = time.monotonic()
+                if not await database_sync_to_async(still_current)(self.consent_profile, self.consent_epoch):
+                    await self.fail("consent_changed")
+                    return
             try:
                 await self.upstream.send(bytes_data)
+                self.bytes_forwarded += len(bytes_data)
             except ConnectionClosed:
                 await self.fail("transcription_unavailable")
             return
@@ -118,11 +140,21 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         if value.get("locale") not in ["es-EC", "en-US"]:
             await self.fail("caption_language_unsupported")
             return
-        if not meta_user_allowed(self.scope.get("user")):
-            await self.fail("meta_access_denied")
+        country = country_from_scope(self.scope.get("headers"))
+        if denial := await database_sync_to_async(meta_account_denial)(self.scope.get("user"), country):
+            await self.fail(denial)
             return
-        # Synthetic test, or real audio of a profile that authorized microphone + Meta at sign-up.
-        if not synthetic_allowed(value.get("synthetic")) and not await self.profile_allows(value.get("profile"), value.get("private_test")):
+        # Only the person's own authorization (microphone + voice to Meta). A client calling its audio synthetic proves
+        # nothing, and the server holds no synthetic speech to send instead (assistance.synthetic).
+        if "synthetic" in value or "fixture" in value:
+            await self.fail("synthetic_captions_unavailable")
+            return
+        source = value.get("source", "microphone")
+        if source not in ("microphone", "system"):
+            await self.fail("caption_control_invalid")
+            return
+        kind = "meeting_audio" if source == "system" else "audio"
+        if not await self.profile_allows(value.get("profile"), value.get("private_test"), kind):
             await self.fail("privacy_review_required")
             return
         key = os.environ.get("MODEL_API_KEY", "")
@@ -130,8 +162,11 @@ class CaptionConsumer(AsyncWebsocketConsumer):
             await self.fail("meta_not_configured")
             return
         try:
-            await sync_to_async(reserve_meta_call, thread_sensitive=False)()
-        except MetaQuotaError as error:
+            # Counted for this account (assistance.meta_quota), not only for the platform, and within its budget.
+            account = self.scope["user"].pk
+            await database_sync_to_async(usage.admit)(account)
+            await sync_to_async(lambda: reserve_meta_call(account=account), thread_sensitive=False)()
+        except (MetaQuotaError, usage.BudgetExhausted) as error:
             await self.fail(str(error))
             return
         if self.timer:
@@ -149,7 +184,7 @@ class CaptionConsumer(AsyncWebsocketConsumer):
                     {
                         "authorization": {"accessToken": f"Bearer {key}"},
                         "audioEncoding": "PCM_24KHZ",
-                        "model": "muse-voice-transcribe-1.0",
+                        "model": VOICE,
                         "mode": "ENDPOINTING",
                         "partialMode": "CUMULATIVE",
                         "languageBias": [
@@ -159,6 +194,9 @@ class CaptionConsumer(AsyncWebsocketConsumer):
                     }
                 )
             )
+            # From here Meta may bill the audio sent, so the session is recorded when it ends (disconnect).
+            self.billed_kind = kind
+            self.billed_started = time.monotonic()
             ack = json.loads(await asyncio.wait_for(self.upstream.recv(), 15))
             if not isinstance(ack, dict) or "sessionId" not in ack:
                 await self.fail("transcription_unavailable")
@@ -174,7 +212,7 @@ class CaptionConsumer(AsyncWebsocketConsumer):
             text_data=json.dumps(
                 {
                     "type": "ready",
-                    "model": "muse-voice-transcribe-1.0",
+                    "model": VOICE,
                     "sample_rate": 24000,
                 }
             )
@@ -228,5 +266,17 @@ class CaptionConsumer(AsyncWebsocketConsumer):
                     await task
         if self.upstream:
             await self.upstream.close()
+        if self.billed_kind:
+            await self.bill()
         if self.lease:
             await cache.adelete(self.lease_key)
+
+    async def bill(self):
+        """One ledger row per stream, for the account of this connection: the seconds of audio AINGEL forwarded to
+        Meta (Meta bills audio processed in whole seconds, rounded down). No audio or transcript is kept."""
+        kind, self.billed_kind = self.billed_kind, None
+        await database_sync_to_async(usage.record)(
+            "captions_system" if kind == "meeting_audio" else "captions", VOICE, "", None,
+            round((time.monotonic() - self.billed_started) * 1000), kind, "completed" if self.ended else "closed",
+            self.scope["user"], audio_seconds=self.bytes_forwarded // BYTES_PER_SECOND,
+        )

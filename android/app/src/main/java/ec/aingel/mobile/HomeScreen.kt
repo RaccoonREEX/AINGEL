@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.*
@@ -50,6 +51,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -68,6 +70,8 @@ private data class Answer(
     val web: List<Pair<String, String>> = emptyList(),
     /** App feature the model asked this phone to run (name, arguments) instead of answering in words. */
     val action: Pair<String, JSONObject>? = null,
+    /** A deep-vision answer whose picture the server keeps for follow-up questions (backend assistance.vision). */
+    val followUp: Boolean = false,
 )
 /** App features offered to the model as tools (backend assistance.conversation.APP_ACTIONS). */
 private val APP_ACTIONS = listOf("describe_surroundings", "find_object", "start_continuous_watch", "stop_continuous_watch", "listen_and_sign", "open_sign_translator")
@@ -111,7 +115,7 @@ private const val MAX_MODEL_PAIRS = 5
     val zoneId = zone(profile.optString("timezone"))
     val prefs = profile.optJSONObject("preferences")
     val reduced = prefs?.optBoolean("reduced_motion") == true
-    val voice = remember { VoiceInput(context) }
+    val voice = remember { VoiceInput(context) { model.state.value.speechService } }
     var phase by remember { mutableStateOf(AingelOrbState.IDLE) }
     var transcript by remember { mutableStateOf("") }
     val thread = remember { mutableStateListOf<Exchange>() }
@@ -128,6 +132,8 @@ private const val MAX_MODEL_PAIRS = 5
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     var vision by remember { mutableStateOf(false) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
+    var recognizing by remember { mutableStateOf(false) }
+    var recognizedNote by remember { mutableStateOf<String?>(null) }
     var seeking by remember { mutableStateOf("") }
     var nextId by remember { mutableLongStateOf(1L) }
     // Continuous voice conversation: after each answer AINGEL listens again, until 25 s pass with nobody speaking.
@@ -149,8 +155,23 @@ private const val MAX_MODEL_PAIRS = 5
     val message = remember { mutableStateListOf<String>() }
     var modeJob by remember { mutableStateOf<Job?>(null) }
     var signGuard by remember { mutableStateOf<Job?>(null) }  // reopens listening if the hands never report the end
+    var visionJob by remember { mutableStateOf<Job?>(null) }  // a look in flight, cancelled if the camera grant goes
+    var visionPending by remember { mutableStateOf<Long?>(null) }  // its question, answered with why it stopped
+    var visionSession by remember { mutableStateOf<Pair<String, Long>?>(null) }  // follow-ups about the last picture: (token, ends at)
+    var speechAsk by remember { mutableStateOf<(() -> Unit)?>(null) }  // listening that waits for this account's decision
     val watch by WatchState.status.collectAsState()
     val str = { id: Int -> context.getString(id) }
+    /** The person's own grant (care.consent), checked fresh before opening anything; Android's permission comes after. */
+    fun withConsent(capture: Capture, denied: (() -> Unit)? = null, start: () -> Unit) {
+        scope.launch {
+            if (model.captureAllowed(capture)) start()
+            else if (denied != null) denied()
+            else notice = str(if (capture == Capture.CAMERA) R.string.capture_camera_not_authorized else R.string.capture_microphone_not_authorized)
+        }
+    }
+    /** The phone's speech service needs this account's acceptance first (unless it recognizes on the device). */
+    fun withSpeech(start: () -> Unit) { if (voice.needsAcceptance()) speechAsk = start else start() }
+    fun micBlocked() = !mayStart(model.state.value.consent, Capture.MICROPHONE) || voice.needsAcceptance()
     val spanish = profile.optString("locale", "es-EC") != "en-US"
     LaunchedEffect(spanish) { AudioRoute.spanish = spanish }
     DisposableEffect(Unit) { onDispose { voice.stop(); model.stopSpeech(); onFocus(false) } }
@@ -236,8 +257,9 @@ private const val MAX_MODEL_PAIRS = 5
             }
         } catch (e: ApiFailure) {
             val message = when {
-                e.status == 429 || e.code == "throttled" -> str(R.string.ui_conv_throttled)
+                e.status == 429 -> str(R.string.ui_conv_throttled)
                 e.code == "privacy_review_required" -> str(R.string.ui_conv_privacy_off)
+                e.code == "synthetic_fixture_required" -> str(R.string.ui_conv_synthetic_pick)
                 else -> str(R.string.ui_conv_offline)
             }
             Answer(message, message, source = str(R.string.ui_src_local), origin = Origin.NOTICE, offerLocal = true)
@@ -246,6 +268,7 @@ private const val MAX_MODEL_PAIRS = 5
 
     var listenAgain: () -> Unit = {}  // set below, once startListening exists
     var runAction: (String, JSONObject, String) -> Unit = { _, _, _ -> }  // set below, once the modes exist
+    var followVision: (String) -> Unit = {}  // set below, once looking exists
     fun reply(id: Long, answer: Answer?) {
         val index = thread.indexOfFirst { it.id == id }
         if (index >= 0) thread[index] = thread[index].copy(answer = answer)
@@ -268,6 +291,8 @@ private const val MAX_MODEL_PAIRS = 5
             CameraCommand.WATCH_STOP -> { runAction("stop_continuous_watch", JSONObject(), text); return }
             null -> {}
         }
+        val session = visionSession
+        if (session != null && System.currentTimeMillis() < session.second && thread.lastOrNull()?.answer?.followUp == true) { followVision(text); return }
         val id = nextId++
         val history = thread.toList()
         thread.add(Exchange(id, text, null)); notice = null; phase = AingelOrbState.THINKING
@@ -282,16 +307,94 @@ private const val MAX_MODEL_PAIRS = 5
         }
     }
 
+    /** Synthetic demo: a question the server wrote, answered with a fictitious profile; nothing typed or said is sent. */
+    fun askFixture(fixture: String, question: String) {
+        settleJob?.cancel(); model.stopSpeech()
+        val id = nextId++
+        thread.add(Exchange(id, question, null)); notice = null; phase = AingelOrbState.THINKING; composerOpen = true
+        scope.launch {
+            val answer = try {
+                val reply = model.converseFixture(fixture)
+                val text = reply.optString("text")
+                if (reply.optString("mode") == "mock") Answer(text, text, source = str(R.string.ui_src_mock), origin = Origin.MOCK)
+                else Answer(text, text, source = str(R.string.ui_src_synthetic), origin = Origin.MODEL)
+            } catch (_: Exception) { str(R.string.ui_conv_offline).let { Answer(it, it, source = str(R.string.ui_src_local), origin = Origin.NOTICE) } }
+            reply(id, answer)
+        }
+    }
+
+    /** Experimental: AINGEL tries to recognize the signs made in front of the camera and adds them to the message. */
+    fun recognizeSigns() {
+        val use = capture ?: return
+        recognizing = true; recognizedNote = null; phase = AingelOrbState.THINKING
+        visionJob = scope.launch {
+            val note = try {
+                val result = model.recognizeSigns(use.signFrames(context))
+                val ids = recognizedSigns(result)
+                when {
+                    result.optString("mode") == "mock" -> str(R.string.ui_signs_recognize_mock)
+                    ids.isEmpty() -> str(R.string.ui_signs_recognize_none)
+                    else -> { message.addAll(ids); str(R.string.ui_signs_recognize_done) }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                // A refusal of the camera grant closes the camera, as when describing.
+                if (e is ApiFailure && stopsCapture(e.code)) { vision = false; capture = null; str(R.string.capture_camera_stopped) } else str(R.string.ui_signs_recognize_failed)
+            }
+            recognizing = false; phase = AingelOrbState.IDLE; recognizedNote = note
+        }
+    }
+
     /** One-off capture of the full frame; sent only with the image consent and never stored. */
+    /** Message for a failed look; a refusal of the person's camera grant also closes the camera (a new grant reopens it). */
+    fun visionFailure(e: Exception): Int = when {
+        e is ApiFailure && e.code in setOf("camera_consent_revoked", "consent_changed") -> {
+            vision = false; capture = null; scope.launch { model.refreshConsent() }; R.string.capture_camera_stopped
+        }
+        e is ApiFailure && e.code == "privacy_review_required" -> R.string.ui_vision_need_consent
+        else -> R.string.ui_vision_failed
+    }
+    /** A deep-vision answer: the caution about moving only for scenes, not for drawings, pages or screens. */
+    fun visionAnswer(result: JSONObject): Answer {
+        val mock = result.optString("mode") == "mock"
+        val text = result.optString("text")
+        val caution = if (result.optString("task", "general") == "general") " " + str(R.string.ui_vision_caution) else ""
+        return Answer(text + caution, text, origin = Origin.VISION, followUp = visionSession != null,
+            source = if (mock) str(R.string.ui_src_vision_mock) else context.getString(R.string.ui_src_vision_session, result.optString("model", "Meta")))
+    }
+    /** A question about the picture of the last visual answer, which the server still holds (nothing new is captured). */
+    fun askVision(question: String) {
+        val token = visionSession?.first ?: return
+        val id = nextId++
+        thread.add(Exchange(id, question, null)); notice = null; composerOpen = true; phase = AingelOrbState.THINKING
+        visionJob = scope.launch {
+            val answer = try { visionAnswer(model.describeVision(null, question, token)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                if (e is ApiFailure && endsVisionSession(e.code)) visionSession = null
+                val message = if (e is ApiFailure && e.code == "visual_session_expired") str(R.string.ui_vision_session_expired) else str(visionFailure(e))
+                Answer(message, message, source = str(R.string.ui_src_local), origin = Origin.NOTICE)
+            }
+            reply(id, answer)
+        }
+    }
+    followVision = ::askVision
     fun look(objectName: String?, question: String? = null) {
         val use = capture ?: return
         val id = nextId++
         thread.add(Exchange(id, question ?: if (objectName == null) str(R.string.ui_vision_describe) else context.getString(R.string.ui_vision_find_q, objectName), null))
         composerOpen = true
         phase = if (objectName == null) AingelOrbState.THINKING else AingelOrbState.SEARCHING
-        scope.launch {
+        visionPending = id
+        visionJob = scope.launch {
             val caution = str(R.string.ui_vision_caution)
             val answer = try {
+                // Describing goes to deep vision (the question sets the detail); finding an object stays on SAM.
+                if (objectName == null) {
+                    val result = model.describeVision(use.jpegFrame(context), question, null)
+                    visionSession = visionSessionOf(result, System.currentTimeMillis())
+                    visionAnswer(result)
+                } else run {
                 val result = model.analyzeFrame(use.jpegFrame(context), objectName)
                 val mock = result.optString("mode") == "mock"
                 val text = if (objectName == null) withKnownPeople(result, result.optString("text")) else if (mock) str(R.string.ui_vision_mock) else {
@@ -302,9 +405,10 @@ private const val MAX_MODEL_PAIRS = 5
                 }
                 Answer("$text $caution", text, origin = Origin.VISION,
                     source = if (mock) str(R.string.ui_src_vision_mock) else context.getString(R.string.ui_src_vision_meta, result.optString("model", "Meta")))
-            } catch (e: ApiFailure) {
-                str(if (e.code == "privacy_review_required") R.string.ui_vision_need_consent else R.string.ui_vision_failed).let { Answer(it, it, source = str(R.string.ui_src_local), origin = Origin.NOTICE) }
-            } catch (_: Exception) { str(R.string.ui_vision_failed).let { Answer(it, it, source = str(R.string.ui_src_local), origin = Origin.NOTICE) } }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) { str(visionFailure(e)).let { Answer(it, it, source = str(R.string.ui_src_local), origin = Origin.NOTICE) } }
+            if (visionPending == id) visionPending = null
             reply(id, answer)
         }
     }
@@ -316,6 +420,8 @@ private const val MAX_MODEL_PAIRS = 5
      * [retry]: one more try if the recogniser is still busy (right after the wake phrase released it).
      */
     fun startListening(retry: Boolean = false, followUp: Boolean = false) {
+        // Restarts (follow-ups, the wake phrase) recheck the person's microphone grant and this account's acceptance.
+        if (micBlocked()) { continuous = false; silenceUntil = 0L; phase = AingelOrbState.IDLE; return }
         settleJob?.cancel(); model.stopSpeech(); notice = null; transcript = ""
         if (!followUp) continuous = true
         if (silenceUntil == 0L) silenceUntil = System.currentTimeMillis() + 25_000
@@ -329,7 +435,11 @@ private const val MAX_MODEL_PAIRS = 5
             if (heard.isBlank()) silent() else { transcript = heard; silenceUntil = 0L; ask(heard) }
         }, onFailure = { error ->
             voice.stop()
-            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) silent()
+            // The phone's own recogniser lacked the language: the system's one needs this account's acceptance first.
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && voice.needsAcceptance()) {
+                continuous = false; silenceUntil = 0L; phase = AingelOrbState.IDLE; speechAsk = { startListening() }
+            }
+            else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) silent()
             else if (retry && error in setOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER_DISCONNECTED)) {
                 scope.launch { delay(600); startListening(false) }
             }
@@ -342,7 +452,7 @@ private const val MAX_MODEL_PAIRS = 5
     }
     listenAgain = ::listenFollowUp
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startListening() else { phase = AingelOrbState.IDLE; composerOpen = true; notice = str(R.string.ui_mic_denied) }
+        if (ok) withSpeech { startListening() } else { phase = AingelOrbState.IDLE; composerOpen = true; notice = str(R.string.ui_mic_denied) }
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vision = true else notice = str(R.string.ui_camera_denied)
@@ -353,9 +463,10 @@ private const val MAX_MODEL_PAIRS = 5
             AingelOrbState.LISTENING -> if (voice.recognitionAvailable) { continuous = false; silenceUntil = 0L; voice.finish() } else {
                 voice.stop(); phase = AingelOrbState.IDLE; composerOpen = true; notice = str(R.string.ui_voice_failed)
             }
-            AingelOrbState.IDLE, AingelOrbState.HAPPY, AingelOrbState.CONFUSED ->
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening()
+            AingelOrbState.IDLE, AingelOrbState.HAPPY, AingelOrbState.CONFUSED -> withConsent(Capture.MICROPHONE) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) withSpeech { startListening() }
                 else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
             else -> { settleJob?.cancel(); voice.stop(); model.stopSpeech(); continuous = false; silenceUntil = 0L; phase = AingelOrbState.IDLE }
         }
     }
@@ -366,6 +477,15 @@ private const val MAX_MODEL_PAIRS = 5
     }
     var onHandsDone: () -> Unit = {}  // set below, once «Escuchar y traducir» exists
     fun sign(seq: List<String>) {
+        // Only validated LSEC signs move the hands (or AINGEL's designs, if the person chose illustrations): otherwise
+        // the heard text stays on screen, the gap is said, and listening goes on.
+        val plan = model.signPlan(seq)
+        if (seq.isNotEmpty() && plan is SignPlan.Blocked) {
+            phase = AingelOrbState.IDLE; signSeq = emptyList(); signing = false; signKey++
+            notice = if (plan.partial) context.getString(R.string.ui_signs_partial, plan.validated, plan.total) else str(R.string.ui_signs_unavailable_lsec)
+            if (mode == HomeMode.HEAR) onHandsDone()
+            return
+        }
         phase = AingelOrbState.IDLE; signSeq = seq; signing = seq.isNotEmpty(); signKey++
         signGuard?.cancel()
         if (mode == HomeMode.HEAR && signing) {
@@ -377,6 +497,7 @@ private const val MAX_MODEL_PAIRS = 5
     /** «Escuchar y traducir»: listens, signs what it heard with the 3D hands, then listens again until «Terminar». */
     fun hearListen(tries: Int = 0) {
         if (mode != HomeMode.HEAR || signing) return
+        if (micBlocked()) { phase = AingelOrbState.IDLE; return }
         phase = AingelOrbState.LISTENING
         val again = { ms: Long -> modeJob?.cancel(); modeJob = scope.launch { delay(ms); hearListen() } }
         voice.start(profile.optString("locale", "es-EC"), onPartial = { heard = it }, onResult = { text ->
@@ -396,7 +517,8 @@ private const val MAX_MODEL_PAIRS = 5
         }, onFailure = { error ->
             voice.stop()
             if (mode == HomeMode.HEAR) {
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) again(400)
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && voice.needsAcceptance()) { phase = AingelOrbState.IDLE; speechAsk = { hearListen() } }
+                else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) again(400)
                 else if (transientRecognizerError(error) && tries < 3) { modeJob?.cancel(); modeJob = scope.launch { delay(600); hearListen(tries + 1) } }
                 else { phase = AingelOrbState.IDLE; notice = str(R.string.ui_voice_failed) }
             }
@@ -416,23 +538,29 @@ private const val MAX_MODEL_PAIRS = 5
             phase = AingelOrbState.THINKING; said = ""
             val text = try {
                 model.analyzeFrame(use.jpegFrame(context), null).let { withKnownPeople(it, it.optString("text")) }
-            } catch (e: ApiFailure) { str(if (e.code == "privacy_review_required") R.string.ui_vision_need_consent else R.string.ui_vision_failed) }
-            catch (_: Exception) { str(R.string.ui_vision_failed) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) { str(visionFailure(e)) }
             if (mode != HomeMode.DESCRIBE) return@launch
             said = text
             phase = if (model.speak("$text ${str(R.string.ui_vision_caution)}") { if (phase == AingelOrbState.SPEAKING) phase = AingelOrbState.IDLE }) AingelOrbState.SPEAKING else AingelOrbState.IDLE
         }
     }
-    val modeMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) hearListen() else { phase = AingelOrbState.IDLE; notice = str(R.string.ui_mic_denied) } }
+    val modeMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) withSpeech { hearListen() } else { phase = AingelOrbState.IDLE; notice = str(R.string.ui_mic_denied) } }
     val modeCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok && mode?.camera == true) vision = true else if (!ok) notice = str(R.string.ui_camera_denied) }
     fun startMode(m: HomeMode, voiceOut: Boolean = true) {
         endMode(); mode = m; menuOpen = false; seeSub = false
         when (m) {
-            HomeMode.HEAR -> if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) hearListen() else modeMic.launch(Manifest.permission.RECORD_AUDIO)
+            HomeMode.HEAR -> withConsent(Capture.MICROPHONE) {
+                if (mode != HomeMode.HEAR) return@withConsent
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) withSpeech { hearListen() } else modeMic.launch(Manifest.permission.RECORD_AUDIO)
+            }
             HomeMode.WRITE -> sign(listOf("hola"))
             HomeMode.SEE, HomeMode.DESCRIBE -> {
                 seeVoice = voiceOut
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vision = true else modeCamera.launch(Manifest.permission.CAMERA)
+                withConsent(Capture.CAMERA) {
+                    if (mode != m) return@withConsent
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vision = true else modeCamera.launch(Manifest.permission.CAMERA)
+                }
             }
             HomeMode.WATCH -> {}
         }
@@ -441,8 +569,11 @@ private const val MAX_MODEL_PAIRS = 5
     LaunchedEffect(capture, mode) { if (mode == HomeMode.DESCRIBE && capture != null && said.isEmpty()) { delay(1200); describe() } }
     fun beginWatch() {
         val privateTest = try { model.privateWatchEnabled() } catch (e: ApiFailure) { model.reportError(e.code); return }
-        WatchService.start(context, profile.getString("id"), profile.optString("locale", "es-EC"), privateTest)
-        endMode(); (context as? Activity)?.moveTaskToBack(true)
+        withConsent(Capture.CAMERA) {
+            WatchService.start(context, profile.getString("id"), profile.optString("locale", "es-EC"), model.state.value.consent, privateTest,
+                s.communication?.optString("spontaneous")?.takeIf { it.isNotBlank() } ?: "normal")
+            endMode(); (context as? Activity)?.moveTaskToBack(true)
+        }
     }
     val watchPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         when {
@@ -463,7 +594,32 @@ private const val MAX_MODEL_PAIRS = 5
     val wakeOn = remember { VoiceControl.enabled(context) && VoiceControl.trained(context) }
     val wakeWord = remember { VoiceControl.word(context) }
     val wakeIdle = wakeOn && resumed && mode == null && !menuOpen && phase == AingelOrbState.IDLE && thread.isEmpty() && !composerOpen &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        mayStart(s.consent, Capture.MICROPHONE) && !voice.needsAcceptance()
+    // While the camera or microphone is open the decisions are reread, so a revocation made elsewhere arrives.
+    RefreshConsentWhile(model, vision || phase == AingelOrbState.LISTENING || mode == HomeMode.HEAR || wakeIdle)
+    // Decisions that no longer allow the camera or microphone close them here (the ViewModel stops watching and
+    // captions); opening them again needs a new grant. Withdrawing the speech-service acceptance ends listening too.
+    // Only what was really open: a mode still checking before it opens leaves the refusal to that check
+    // («no ha autorizado»), instead of claiming the camera turned off and the person withdrew something.
+    LaunchedEffect(s.consent, s.speechService) {
+        val cameraOpen = vision || visionPending != null
+        val micOpen = phase == AingelOrbState.LISTENING || (mode == HomeMode.HEAR && phase != AingelOrbState.IDLE)
+        val stopped = stoppedCapture(cameraOpen, mayStart(s.consent, Capture.CAMERA),
+            micOpen, mayStart(s.consent, Capture.MICROPHONE) && !voice.needsAcceptance())
+        val camera = cameraOpen && !mayStart(s.consent, Capture.CAMERA)
+        val microphone = micOpen && (!mayStart(s.consent, Capture.MICROPHONE) || voice.needsAcceptance())
+        if (camera) {
+            if (visionJob?.isActive == true) { visionJob?.cancel(); phase = AingelOrbState.IDLE }
+            visionPending?.let { id -> visionPending = null; str(R.string.capture_camera_stopped).let { reply(id, Answer(it, it, source = str(R.string.ui_src_local), origin = Origin.NOTICE)) } }
+            vision = false; capture = null
+        }
+        if (microphone) { voice.stop(); continuous = false; silenceUntil = 0L; if (phase == AingelOrbState.LISTENING) phase = AingelOrbState.IDLE }
+        if ((camera && mode?.camera == true) || (microphone && mode == HomeMode.HEAR)) endMode()
+        if (stopped != null) notice = str(if (stopped == Capture.CAMERA) R.string.capture_camera_stopped else R.string.capture_microphone_stopped)
+    }
+    // Watching that ended on its own (a refused authorization) says why here, once.
+    LaunchedEffect(watch.stopped) { if (watch.stopped.isNotBlank() && !watch.running) { notice = watch.stopped; WatchState.change { it.copy(stopped = "") } } }
     LaunchedEffect(resumed) {
         if (resumed) { if (mode == HomeMode.HEAR && !signing && phase != AingelOrbState.LISTENING) hearListen(); return@LaunchedEffect }
         modeJob?.cancel(); voice.stop(); continuous = false; silenceUntil = 0L
@@ -494,10 +650,16 @@ private const val MAX_MODEL_PAIRS = 5
 
     fun toggleVision() {
         if (vision) { vision = false; capture = null; return }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vision = true
-        else cameraPermission.launch(Manifest.permission.CAMERA)
+        withConsent(Capture.CAMERA) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vision = true
+            else cameraPermission.launch(Manifest.permission.CAMERA)
+        }
     }
-    fun clearConversation() { settleJob?.cancel(); voice.stop(); model.stopSpeech(); continuous = false; silenceUntil = 0L; thread.clear(); notice = null; phase = AingelOrbState.IDLE }
+    fun clearConversation() {
+        settleJob?.cancel(); voice.stop(); model.stopSpeech(); continuous = false; silenceUntil = 0L; thread.clear(); notice = null; phase = AingelOrbState.IDLE
+        // Done with the picture: the server deletes it now instead of at the end of its session.
+        visionSession?.first?.let { token -> scope.launch { model.closeVision(token) } }; visionSession = null
+    }
     /** A short local answer in the conversation (spoken unless the feature speaks for itself). */
     fun localReply(question: String, text: String, speak: Boolean = true) {
         val id = nextId++
@@ -509,16 +671,18 @@ private const val MAX_MODEL_PAIRS = 5
     fun seeNow(question: String, objectName: String?) {
         // The outer screen faces the person, not the scene: the phone has to be opened to look.
         if (shape == WindowShape.COVER) { localReply(question, str(R.string.ui_cover_open_to_see)); return }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            cameraPermission.launch(Manifest.permission.CAMERA); localReply(question, str(R.string.ui_cmd_camera_permission)); return
-        }
-        vision = true; composerOpen = true
-        scope.launch {
-            phase = if (objectName == null) AingelOrbState.THINKING else AingelOrbState.SEARCHING
-            var waited = 0
-            while (capture == null && waited < 50) { delay(100); waited++ }
-            if (capture == null) localReply(question, str(R.string.ui_camera_failed))
-            else { delay(700); look(objectName, question) }  // a moment for exposure once the camera opens
+        withConsent(Capture.CAMERA, { localReply(question, str(R.string.capture_camera_not_authorized)) }) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                cameraPermission.launch(Manifest.permission.CAMERA); localReply(question, str(R.string.ui_cmd_camera_permission)); return@withConsent
+            }
+            vision = true; composerOpen = true
+            visionJob = scope.launch {
+                phase = if (objectName == null) AingelOrbState.THINKING else AingelOrbState.SEARCHING
+                var waited = 0
+                while (capture == null && waited < 50) { delay(100); waited++ }
+                if (capture == null) localReply(question, str(R.string.ui_camera_failed))
+                else { delay(700); look(objectName, question) }  // a moment for exposure once the camera opens
+            }
         }
     }
     runAction = { name, args, question ->
@@ -574,6 +738,8 @@ private const val MAX_MODEL_PAIRS = 5
                 T(longDate(profile.optString("locale", "es-EC"), zoneId), 13, color = Ui.Muted)
             }
             if (!menu) { HandButton { vision = false; onSigns() }; EyesButton(vision) { toggleVision() } }
+            // With the modes menu in the corner the eyes stay one tap away too: AINGEL looks through the camera.
+            else EyesButton(vision) { toggleVision() }
         }
     }
     val stage: @Composable () -> Unit = {
@@ -591,7 +757,8 @@ private const val MAX_MODEL_PAIRS = 5
         when (mode) {
             null -> {
                 if (s.syntheticConversationProfileId == profile.optString("id")) {
-                    Notice(stringResource(R.string.synthetic_conversation_active)); Spacer(Modifier.height(10.dp))
+                    Notice(stringResource(R.string.synthetic_conversation_active)); Spacer(Modifier.height(8.dp))
+                    SyntheticQuestions(s.syntheticQuestions, busy) { id, q -> askFixture(id, q) }; Spacer(Modifier.height(10.dp))
                 }
                 T(status, 18, FontWeight.Medium, Ui.Navy, align = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (!menu) visionPanel()
@@ -609,13 +776,13 @@ private const val MAX_MODEL_PAIRS = 5
                 T(stringResource(if (signing) R.string.ui_m_signing_mic_paused else if (phase == AingelOrbState.LISTENING) R.string.ui_st_listening else R.string.ui_st_idle), 18, FontWeight.Medium, Ui.Navy,
                     align = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (heard.isNotBlank()) { Spacer(Modifier.height(6.dp)); T("«$heard»", 15, color = Ui.Muted, align = TextAlign.Center) }
-                Spacer(Modifier.height(10.dp)); DesignBadge()
+                Spacer(Modifier.height(10.dp)); DesignBadge(s.illustrativeSigns, s.validatedSigns.size)
                 notice?.let { Spacer(Modifier.height(12.dp)); Notice(it) }
                 Spacer(Modifier.weight(1f).heightIn(min = 20.dp)); StopButton { endMode() }
             }
             HomeMode.WRITE -> {
                 if (signing) T(stringResource(R.string.ui_m_signing), 18, FontWeight.Medium, Ui.Navy, align = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                DesignBadge()
+                DesignBadge(s.illustrativeSigns, s.validatedSigns.size)
                 Spacer(Modifier.weight(1f).heightIn(min = 20.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FieldInput(stringResource(R.string.ui_m_write_here), typedSigns, { typedSigns = it.take(200) }, Modifier.weight(1f), height = 52.dp)
@@ -629,6 +796,10 @@ private const val MAX_MODEL_PAIRS = 5
             HomeMode.SEE -> {
                 T(stringResource(R.string.ui_m_make_signs), 20, FontWeight.SemiBold, Ui.Navy, align = TextAlign.Center)
                 Spacer(Modifier.height(4.dp)); T(stringResource(R.string.ui_m_no_recognizer), 12, color = Ui.Muted, align = TextAlign.Center, lineHeight = 1.45f)
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(stringResource(if (recognizing) R.string.ui_signs_recognizing else R.string.ui_signs_recognize), height = 48.dp,
+                    enabled = capture != null && !recognizing) { recognizeSigns() }
+                recognizedNote?.let { Spacer(Modifier.height(6.dp)); T(it, 12, color = Ui.Muted, align = TextAlign.Center, lineHeight = 1.4f, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 Spacer(Modifier.height(12.dp))
                 SignBoard(spanish) { id -> message.add(id) }
                 val text = message.joinToString(" ") { signName(it, spanish).trim('¿', '?') }.replaceFirstChar { it.uppercase() }
@@ -654,18 +825,33 @@ private const val MAX_MODEL_PAIRS = 5
             }
             HomeMode.WATCH -> {
                 T(stringResource(R.string.ui_m_watch), 20, FontWeight.SemiBold, Ui.Navy, align = TextAlign.Center)
+                // Right under the title: on a small screen a refusal below the button would be out of sight.
+                notice?.let { Spacer(Modifier.height(8.dp)); Notice(it) }
                 Spacer(Modifier.height(6.dp)); T(stringResource(R.string.ui_m_watch_intro), 14, color = Ui.Text, align = TextAlign.Center, lineHeight = 1.5f)
                 Spacer(Modifier.height(6.dp)); T(stringResource(R.string.ui_vision_caution), 12, color = Ui.Muted, align = TextAlign.Center)
                 Spacer(Modifier.height(8.dp)); T(stringResource(R.string.ui_m_watch_output, AudioRoute.outputLabel(context)), 12, color = Ui.Muted, align = TextAlign.Center)
+                // Experimental: short video clips instead of photos (the server must allow it; otherwise it uses photos).
+                var video by remember { mutableStateOf(WatchService.videoEnabled(context)) }
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(video, { video = it; WatchService.setVideo(context, it) }, colors = SwitchDefaults.colors(checkedTrackColor = Ui.Navy),
+                        modifier = Modifier.semantics { contentDescription = context.getString(R.string.watch_video) })
+                    Spacer(Modifier.width(10.dp)); T(stringResource(R.string.watch_video), 13, FontWeight.Medium, Ui.Navy, modifier = Modifier.weight(1f))
+                }
+                if (video) T(stringResource(R.string.watch_video_note), 11, color = Ui.Muted, align = TextAlign.Center)
                 PrimaryButton(stringResource(R.string.ui_m_watch_start), height = 52.dp) { startWatch() }
                 if (!Settings.canDrawOverlays(context)) LinkButton(stringResource(R.string.ui_m_bubble), size = 13) {
                     // The person decides in the system screen; AINGEL never changes that permission itself.
                     try { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName))) } catch (_: Exception) {}
                 }
-                notice?.let { Spacer(Modifier.height(12.dp)); Notice(it) }
                 Spacer(Modifier.weight(1f).heightIn(min = 16.dp)); LinkButton(stringResource(R.string.ui_m_finish), size = 14) { endMode() }
             }
         }
+    }
+    speechAsk?.let { pending ->
+        SpeechServiceNotice(model, onAccepted = { speechAsk = null; pending() }, onType = {
+            speechAsk = null; phase = AingelOrbState.IDLE
+            if (mode == HomeMode.HEAR) startMode(HomeMode.WRITE) else composerOpen = true
+        })
     }
     // 6a–6c · outer screen: only AINGEL; tapping makes it listen.
     if (shape == WindowShape.COVER) { CoverOrb(phase, reduced, status, level) { onMic() }; return }
@@ -696,6 +882,7 @@ private const val MAX_MODEL_PAIRS = 5
             }
             if (s.syntheticConversationProfileId == profile.optString("id")) {
                 Notice(stringResource(R.string.synthetic_conversation_active))
+                SyntheticQuestions(s.syntheticQuestions, busy) { id, q -> askFixture(id, q) }
             }
             Column(Modifier.weight(1f).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
                 orb(170.dp)
@@ -704,7 +891,8 @@ private const val MAX_MODEL_PAIRS = 5
                     T(status, 14, FontWeight.Medium, Ui.Navy)
                 }
                 visionPanel()
-                thread.forEach { ex -> ExchangeView(ex, model, onSpeak = { phase = AingelOrbState.SPEAKING }, onStop = { phase = AingelOrbState.IDLE }, onAsk = { ask(it) }, phaseProvider = { phase }) }
+                thread.forEach { ex -> ExchangeView(ex, model, onSpeak = { phase = AingelOrbState.SPEAKING }, onStop = { phase = AingelOrbState.IDLE }, onAsk = { ask(it) }, phaseProvider = { phase },
+                    latest = ex === thread.last() && !busy) }
                 notice?.let { Spacer(Modifier.height(14.dp)); Notice(it) }
                 if (phase == AingelOrbState.LISTENING) Row(Modifier.fillMaxWidth().padding(top = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -751,9 +939,19 @@ private const val MAX_MODEL_PAIRS = 5
     }
 }
 
-@Composable private fun DesignBadge() {
+@Composable internal fun DesignBadge(illustrative: Boolean, validated: Int) {
     Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFDF3DF)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        T(stringResource(R.string.ui_signs_design), 11, FontWeight.SemiBold, Color(0xFF7A5410), align = TextAlign.Center)
+        T(if (illustrative) stringResource(R.string.ui_signs_illustrative) else stringResource(R.string.ui_signs_validated_only, validated),
+            11, FontWeight.SemiBold, Color(0xFF7A5410), align = TextAlign.Center)
+    }
+}
+
+/** The person's choice to also see AINGEL's unvalidated sign designs, as illustrations. */
+@Composable internal fun IllustrativeSwitch(model: AingelViewModel, on: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp).toggleable(value = on, role = Role.Switch, onValueChange = { model.setIllustrativeSigns(it) }),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        T(stringResource(R.string.ui_signs_show_illustrative), 13, color = Ui.Text, lineHeight = 1.4f, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 
@@ -770,7 +968,8 @@ private const val MAX_MODEL_PAIRS = 5
     }
 }
 
-@Composable private fun ExchangeView(ex: Exchange, model: AingelViewModel, onSpeak: () -> Unit, onStop: () -> Unit, onAsk: (String) -> Unit, phaseProvider: () -> AingelOrbState) {
+@Composable private fun ExchangeView(ex: Exchange, model: AingelViewModel, onSpeak: () -> Unit, onStop: () -> Unit, onAsk: (String) -> Unit, phaseProvider: () -> AingelOrbState,
+                                     latest: Boolean = false) {
     val uri = LocalUriHandler.current
     Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
         if (ex.question.isNotBlank()) Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)).background(Ui.Selected).padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -795,8 +994,14 @@ private const val MAX_MODEL_PAIRS = 5
                     Column { T(c.title, 14, FontWeight.SemiBold, maxLines = 2); if (c.meta.isNotBlank()) T(c.meta, 12, color = Ui.Muted, maxLines = 1) }
                 }
             }
-            if (a.offerLocal) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(R.string.ui_suggest_today, R.string.ui_suggest_messages).forEach { id ->
+            // Follow-ups about the same picture: the server reads the level from these words (assistance.vision.classify).
+            val suggestions = when {
+                a.offerLocal -> listOf(R.string.ui_suggest_today, R.string.ui_suggest_messages)
+                a.followUp && latest -> listOf(R.string.ui_vision_more, R.string.ui_vision_deep)
+                else -> emptyList()
+            }
+            if (suggestions.isNotEmpty()) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                suggestions.forEach { id ->
                     val label = stringResource(id)
                     Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp, Ui.Control, RoundedCornerShape(50)).clickable(role = Role.Button) { onAsk(label) }.padding(horizontal = 14.dp, vertical = 9.dp)) { T(label, 12, FontWeight.Medium, Ui.Navy) }
                 }
@@ -831,6 +1036,18 @@ private const val MAX_MODEL_PAIRS = 5
     }
 }
 
+
+/** The server's example questions for the synthetic demo (the only content it sends to Meta). */
+@Composable private fun SyntheticQuestions(questions: List<Pair<String, String>>, busy: Boolean, onPick: (String, String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        questions.forEach { (id, question) ->
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).border(1.dp, Ui.Control, RoundedCornerShape(50))
+                .clickable(enabled = !busy, role = Role.Button) { onPick(id, question) }.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                T(question, 13, FontWeight.Medium, Ui.Navy)
+            }
+        }
+    }
+}
 
 @Composable private fun Notice(text: String) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Ui.Subtle).border(1.dp, Ui.Border, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 10.dp)

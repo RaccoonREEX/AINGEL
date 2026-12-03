@@ -96,7 +96,8 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
     val profile = s.profile!!
     val spanish = profile.optString("locale", "es-EC") != "en-US"
     val reduced = profile.optJSONObject("preferences")?.optBoolean("reduced_motion") == true
-    val voice = remember { VoiceInput(context) }
+    val voice = remember { VoiceInput(context) { model.state.value.speechService } }
+    var speechAsk by remember { mutableStateOf<(() -> Unit)?>(null) }  // listening that waits for this account's decision
     var mode by remember { mutableStateOf(SignMode.VOICE_TO_SIGN) }
     var menu by remember { mutableStateOf(false) }
     var seq by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -115,6 +116,9 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
     var camera by remember { mutableStateOf(false) }
     val message = remember { mutableStateListOf<String>() }
     var text by remember { mutableStateOf("") }
+    var signCapture by remember { mutableStateOf<androidx.camera.core.ImageCapture?>(null) }
+    var recognizing by remember { mutableStateOf(false) }
+    var recognizedNote by remember { mutableStateOf<String?>(null) }
     var shown by remember { mutableStateOf(false) }
     var moodJob by remember { mutableStateOf<Job?>(null) }
     val str = { id: Int -> context.getString(id) }
@@ -129,7 +133,16 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
     }
 
     fun settle(state: AingelOrbState, ms: Long) { moodJob?.cancel(); orb = state; moodJob = scope.launch { delay(ms); orb = AingelOrbState.IDLE } }
-    fun sign(ids: List<String>) { moodJob?.cancel(); orb = AingelOrbState.IDLE; seq = ids; current = -1; playKey++ }
+    var blocked by remember { mutableStateOf<SignPlan.Blocked?>(null) }
+    LaunchedEffect(Unit) { model.loadSignRegistry() }
+    /** Animates [ids] only if all are validated in LSEC, or the person chose illustrations (returns false otherwise). */
+    fun sign(ids: List<String>): Boolean {
+        moodJob?.cancel(); orb = AingelOrbState.IDLE
+        val plan = model.signPlan(ids)
+        if (plan is SignPlan.Blocked) { seq = emptyList(); blocked = plan; return false }
+        blocked = null; seq = ids; current = -1; playKey++
+        return true
+    }
     fun onSign(i: Int) {
         current = i
         // Expression of the sign being made; happy once the phrase is signed ("Entendido").
@@ -142,25 +155,32 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
             // By meaning first (Meta); the word-by-word rule when Meta is not available.
             val meant = model.signsFor(value)
             if (heard != value) return@launch  // a newer sentence came in meanwhile
-            if (!meant.isNullOrEmpty()) { byMeaning = true; result = "signing"; sign(meant); return@launch }
+            if (!meant.isNullOrEmpty()) { byMeaning = true; result = if (sign(meant)) "signing" else "not-validated"; return@launch }
             val b = buildSentence(value)
             built = b?.words ?: emptyList()
             if (b == null) { result = "unsupported"; settle(AingelOrbState.CONFUSED, 3500); return@launch }
-            result = "signing"; sign(b.seq)
+            result = if (sign(b.seq)) "signing" else "not-validated"
         }
     }
+    fun micBlocked() = !mayStart(model.state.value.consent, Capture.MICROPHONE) || voice.needsAcceptance()
     fun listen() {
         if (listening) { if (voice.recognitionAvailable) voice.finish() else { voice.stop(); listening = false; result = "unavailable" }; return }
+        if (micBlocked()) return
         seq = emptyList(); built = emptyList(); byMeaning = false; result = ""; heard = ""; model.stopSpeech()
         listening = true; orb = AingelOrbState.LISTENING
         fun begin(tries: Int) {
+            if (micBlocked()) { listening = false; orb = AingelOrbState.IDLE; return }
             voice.start(profile.optString("locale", "es-EC"), onPartial = { heard = it }, onResult = { said ->
                 voice.stop(); listening = false
                 if (said.isBlank()) { result = "no-speech"; settle(AingelOrbState.CONFUSED, 3000) } else interpret(said)
             }, onFailure = { error ->
                 voice.stop()
+                // The phone's own recogniser lacked the language: the system's one needs this account's acceptance first.
+                if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && voice.needsAcceptance()) {
+                    listening = false; orb = AingelOrbState.IDLE; speechAsk = { listen() }
+                }
                 // Right after leaving home the microphone may still be closing: try again before giving up.
-                if (transientRecognizerError(error) && tries < 3 && listening) scope.launch { delay(600); if (listening) begin(tries + 1) }
+                else if (transientRecognizerError(error) && tries < 3 && listening) scope.launch { delay(600); if (listening) begin(tries + 1) }
                 else {
                     listening = false
                     result = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "no-speech" else "unavailable"
@@ -170,16 +190,50 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
         }
         begin(0)
     }
-    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) listen() else result = "mic-denied" }
+    fun withSpeech(start: () -> Unit) { if (voice.needsAcceptance()) speechAsk = start else start() }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) withSpeech { listen() } else result = "mic-denied" }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> camera = ok; if (!ok) result = "camera-denied" }
+    // The person's own grants (care.consent), separate from Android's permission: checked fresh before opening, reread
+    // while open; a refusal closes the camera or microphone here, and opening them again needs a new grant.
+    RefreshConsentWhile(model, listening || camera)
+    LaunchedEffect(s.consent, s.speechService) {
+        if (camera && !mayStart(s.consent, Capture.CAMERA)) { camera = false; result = "camera-stopped" }
+        if (listening && micBlocked()) { voice.stop(); listening = false; orb = AingelOrbState.IDLE; result = "mic-stopped" }
+    }
     fun say(value: String) { if (value.isNotBlank() && model.speak(value) { orb = AingelOrbState.IDLE }) orb = AingelOrbState.SPEAKING }
     fun add(id: String) { message.add(id); sign(listOf(id)); text = message.joinToString(" ") { label(it) } }
+    /** Experimental: AINGEL tries to recognize the signs made in front of the camera and adds them to the message. */
+    fun recognize() {
+        val use = signCapture ?: return
+        recognizing = true; recognizedNote = null; orb = AingelOrbState.THINKING
+        scope.launch {
+            recognizedNote = try {
+                val result = model.recognizeSigns(use.signFrames(context))
+                val ids = recognizedSigns(result)
+                when {
+                    result.optString("mode") == "mock" -> str(R.string.ui_signs_recognize_mock)
+                    ids.isEmpty() -> str(R.string.ui_signs_recognize_none)
+                    else -> { message.addAll(ids); text = message.joinToString(" ") { label(it) }; str(R.string.ui_signs_recognize_done) }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: ApiFailure) {
+                if (stopsCapture(e.code)) { camera = false; str(R.string.capture_camera_stopped) } else str(R.string.ui_signs_recognize_failed)
+            } catch (_: Exception) { str(R.string.ui_signs_recognize_failed) }
+            recognizing = false; orb = AingelOrbState.IDLE
+        }
+    }
 
     val status = when {
         listening -> str(R.string.ui_st_listening)
         orb == AingelOrbState.SPEAKING -> str(R.string.ui_signs_saying)
         result == "mic-denied" -> str(R.string.ui_mic_denied)
         result == "camera-denied" -> str(R.string.ui_camera_denied)
+        result == "mic-consent" -> str(R.string.capture_microphone_not_authorized)
+        result == "camera-consent" -> str(R.string.capture_camera_not_authorized)
+        result == "mic-stopped" -> str(R.string.capture_microphone_stopped)
+        result == "camera-stopped" -> str(R.string.capture_camera_stopped)
+        mode.signsOut && result == "not-validated" -> blocked?.takeIf { it.partial }?.let { context.getString(R.string.ui_signs_partial, it.validated, it.total) }
+            ?: str(R.string.ui_signs_unavailable_lsec)
         mode.signsOut -> str(when (result) {
             "signing" -> if (current >= 0) R.string.ui_signs_signing else R.string.ui_signs_done
             "thinking" -> R.string.ui_signs_thinking; "unsupported" -> R.string.ui_signs_none_found; "no-speech" -> R.string.ui_signs_no_speech; "unavailable" -> R.string.ui_signs_voice_unavailable
@@ -203,7 +257,7 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
                 Box(Modifier.offset(x = (stageW - orbSize) / 2, y = cy - orbSize / 2)) {
                     OrbWithCamera(if (listening) AingelOrbState.LISTENING else orb, orbSize, reduced, vision = camera && !mode.signsOut, front = true,
                         level = if (listening) voice::level else if (orb == AingelOrbState.SPEAKING) model::speechLevel else { { 0f } },
-                        onCameraError = { camera = false; result = "camera-denied" })
+                        onCapture = { signCapture = it }, onCameraError = { camera = false; result = "camera-denied" })
                 }
                 if (hands3d) AingelHands3D(stageW, stageH, stageW / 2, cy, r, seq, playKey, speed, reduced, ::onSign) { hands3d = false }
                 else AingelSigner(stageW, stageH, stageW / 2, cy, r, seq, playKey, speed, reduced, ::onSign)
@@ -227,9 +281,10 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
                         T((if (speed == 1f) "1" else speed.toString().removePrefix("0")) + "×", 13, FontWeight.SemiBold, Ui.Navy)
                     }
                 }
-                Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFDF3DF)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    T(stringResource(R.string.ui_signs_design), 11, FontWeight.SemiBold, Color(0xFF7A5410), align = TextAlign.Center)
-                }
+                val signState by model.state.collectAsState()
+                DesignBadge(signState.illustrativeSigns, signState.validatedSigns.size)
+                IllustrativeSwitch(model, signState.illustrativeSigns)
+                if (!mode.signsOut && blocked != null) T(stringResource(R.string.ui_signs_board_unvalidated), 13, color = Ui.Muted, align = TextAlign.Center)
             }
         }
         // "Traducir" button with AINGEL's eyes: unfolds the four modes downwards.
@@ -265,8 +320,12 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
         when (mode) {
             SignMode.VOICE_TO_SIGN -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MicButton(listening, str(if (listening) R.string.ui_hint_finish else R.string.ui_hint_talk)) {
-                    if (listening || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen()
-                    else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    if (listening) listen()
+                    else scope.launch {
+                        if (!model.captureAllowed(Capture.MICROPHONE)) { result = "mic-consent"; return@launch }
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) withSpeech { listen() }
+                        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
                 if (listening) T(stringResource(R.string.ui_mic_private), 11, color = Ui.Muted)
                 if (heard.isNotBlank()) T(stringResource(R.string.ui_signs_heard) + ": " + heard, 14, color = Ui.Muted, align = TextAlign.Center)
@@ -284,10 +343,18 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
             else -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (camera) PrimaryButton(stringResource(R.string.ui_signs_close_camera), height = 46.dp) { camera = false }
                 else OutlineButton(stringResource(R.string.ui_signs_open_camera), height = 46.dp, size = 14) {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) camera = true
-                    else cameraPermission.launch(Manifest.permission.CAMERA)
+                    scope.launch {
+                        if (!model.captureAllowed(Capture.CAMERA)) { result = "camera-consent"; return@launch }
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) camera = true
+                        else cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
                 }
-                if (camera) T(stringResource(R.string.ui_signs_camera_private), 11, color = Ui.Muted, align = TextAlign.Center)
+                if (camera) {
+                    PrimaryButton(stringResource(if (recognizing) R.string.ui_signs_recognizing else R.string.ui_signs_recognize), height = 46.dp,
+                        enabled = signCapture != null && !recognizing) { recognize() }
+                    T(stringResource(R.string.ui_signs_camera_private), 11, color = Ui.Muted, align = TextAlign.Center)
+                }
+                recognizedNote?.let { T(it, 12, color = Ui.Muted, align = TextAlign.Center, lineHeight = 1.4f, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 T(stringResource(R.string.ui_signs_no_recognizer), 12, color = Ui.Muted, align = TextAlign.Center, lineHeight = 1.45f)
                 SIGN_BOARD.chunked(4).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -339,6 +406,9 @@ private const val CHEVRON_PATH = "M6 9l6 6 6-6"
             T(stringResource(R.string.ui_signs_legend), 11, color = Ui.Muted, align = TextAlign.Center, lineHeight = 1.5f)
         }
         T(stringResource(R.string.ui_signs_disclaimer), 11, color = Ui.Muted, lineHeight = 1.5f)
+    }
+    speechAsk?.let { pending ->
+        SpeechServiceNotice(model, onAccepted = { speechAsk = null; pending() }, onType = { speechAsk = null; mode = SignMode.TEXT_TO_SIGN })
     }
     if (shown) Dialog(onDismissRequest = { shown = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.White).clickable(onClickLabel = context.getString(R.string.close)) { shown = false }.padding(24.dp), contentAlignment = Alignment.Center) {

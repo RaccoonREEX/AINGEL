@@ -15,11 +15,16 @@ if AINGEL_ENV not in {"local", "production"}:
     raise ImproperlyConfigured("AINGEL_ENV must be local or production")
 PRODUCTION = AINGEL_ENV == "production"
 
-# Shared provider-call admission limits. Zero deliberately disables all calls.
+# Meta call admission (assistance.meta_quota): the platform's limits are a safety net for the shared credits and the
+# VPS; each account's limits keep one account, a bot or a loop from using up what everyone shares. A deep
+# description is three calls. Zero deliberately disables all calls.
 try:
-    AINGEL_META_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_META_LIMIT_PER_MINUTE", "120"))
-    AINGEL_META_LIMIT_PER_DAY = int(os.environ.get("AINGEL_META_LIMIT_PER_DAY", "20000"))
-    if not 0 <= AINGEL_META_LIMIT_PER_MINUTE <= 100000 or not 0 <= AINGEL_META_LIMIT_PER_DAY <= 100000:
+    AINGEL_META_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_META_LIMIT_PER_MINUTE", "60"))
+    AINGEL_META_LIMIT_PER_DAY = int(os.environ.get("AINGEL_META_LIMIT_PER_DAY", "5000"))
+    AINGEL_META_USER_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_META_USER_LIMIT_PER_MINUTE", "12"))
+    AINGEL_META_USER_LIMIT_PER_DAY = int(os.environ.get("AINGEL_META_USER_LIMIT_PER_DAY", "300"))
+    if not all(0 <= value <= 100000 for value in (AINGEL_META_LIMIT_PER_MINUTE, AINGEL_META_LIMIT_PER_DAY,
+                                                    AINGEL_META_USER_LIMIT_PER_MINUTE, AINGEL_META_USER_LIMIT_PER_DAY)):
         raise ValueError
 except ValueError:
     raise ImproperlyConfigured("Meta call limits must be integers between 0 and 100000") from None
@@ -65,9 +70,32 @@ if PRODUCTION:
         Fernet(required("AINGEL_ENCRYPTION_KEY").encode("ascii"))
     except (ValueError, UnicodeEncodeError):
         raise ImproperlyConfigured("AINGEL_ENCRYPTION_KEY must be a valid Fernet key") from None
+    # Explicit, mutually exclusive opt-ins; neither can classify the content supplied by a client.
     ai_mode = os.environ.get("AINGEL_AI_MODE", "mock")
-    if ai_mode != "mock":
-        required("GEMINI_API_KEY")
+    real_data = os.environ.get("AINGEL_REAL_DATA", "0")
+    synthetic_only = os.environ.get("AINGEL_SYNTHETIC_TESTS_ONLY", "1")
+    private_media = os.environ.get("AINGEL_PRIVATE_OWN_MEDIA_TEST", "0")
+    if ai_mode not in {"mock", "meta"} or real_data not in {"0", "1"} or synthetic_only not in {"0", "1"} or private_media not in {"0", "1"}:
+        raise ImproperlyConfigured("Invalid production AI mode configuration")
+    # Modes: synthetic tests (REAL_DATA=0, SYNTHETIC_TESTS_ONLY=1); production with consent (REAL_DATA=1,
+    # SYNTHETIC_TESTS_ONLY=0, PRIVATE_OWN_MEDIA_TEST=0); the owner's private test (the same with PRIVATE=1).
+    if real_data == "1":
+        if ai_mode != "meta" or synthetic_only != "0":
+            raise ImproperlyConfigured("Real-data mode requires AINGEL_AI_MODE=meta and AINGEL_SYNTHETIC_TESTS_ONLY=0")
+    elif private_media == "1":
+        raise ImproperlyConfigured("Private own-media test requires real-data mode")
+    meta_access = os.environ.get("AINGEL_META_ACCESS", "public")
+    if meta_access not in {"public", "allowlist"}:
+        raise ImproperlyConfigured("AINGEL_META_ACCESS must be public or allowlist")
+    if meta_access == "allowlist" and not [item for item in os.environ.get("AINGEL_META_ALLOWED_USER_IDS", "").split(",") if item.strip().isdigit()]:
+        raise ImproperlyConfigured("AINGEL_META_ACCESS=allowlist needs AINGEL_META_ALLOWED_USER_IDS")
+    geo_header = os.environ.get("AINGEL_GEO_COUNTRY_HEADER", "").strip()
+    if geo_header and not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", geo_header):
+        raise ImproperlyConfigured("AINGEL_GEO_COUNTRY_HEADER must be a header name set by the reverse proxy")
+    if ai_mode == "meta":
+        if real_data == "0" and (os.environ.get("AINGEL_META_SYNTHETIC_TEST_ACK") != "1" or synthetic_only != "1"):
+            raise ImproperlyConfigured("Meta synthetic tests require explicit opt-in")
+        required("MODEL_API_KEY")
     ALLOWED_HOSTS = required_list("AINGEL_ALLOWED_HOSTS")
     hostname = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
     if any(not hostname.fullmatch(host) for host in ALLOWED_HOSTS):
@@ -91,6 +119,8 @@ INSTALLED_APPS = [
 ]
 MIDDLEWARE = [
     "care.auth.PrivateAPIResponses",
+    "assistance.meta_quota.AccountScope",
+    "care.territory.RequestCountry",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -157,18 +187,18 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "user": "120/min",
-        "scene": "40/min",  # continuous watching sends up to 15 a minute, plus «qué ves»
+        "scene": "20/min",  # continuous watching sends up to 15 a minute, plus «qué ves»
+        "vision": "12/min",
+        "documents": "60/min",  # page turns are local; transcription and explanations also count here  # deep vision and its follow-ups (up to three Meta calls each)
         "face": "6/min",
-        "face_scan": "240/min",
         "mfa": "6/min",
         "sign": "30/min",
+        "sign_feedback": "30/hour",
         "chat": "6/min",
-        "conversation": "30/min",
-        "tts": "60/min",
-        "gloss": "60/min",
-        "extension": "90/min",
-        "transcribe": "60/min",
-        "pairing": "30/min",
+        "conversation": "12/min",
+        "gloss": "30/min",
+        "consent_code": "10/hour",
+        "video": "30/min",  # experimental clips: one every ~4 s while watching  # one-time codes: creation and redemption attempts
     },
 }
 SESSION_COOKIE_HTTPONLY = True

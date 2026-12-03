@@ -63,7 +63,33 @@ class ProductionSettingsTests(SimpleTestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_meta_requires_explicit_synthetic_opt_in_and_key(self):
+        env = self.environment()
+        env.update({"AINGEL_AI_MODE": "meta", "AINGEL_META_SYNTHETIC_TEST_ACK": "1", "MODEL_API_KEY": "test-key"})
+        self.assertEqual(self.import_settings(env).returncode, 0)
+        for change in ({"AINGEL_META_SYNTHETIC_TEST_ACK": "0"},
+                       {"AINGEL_SYNTHETIC_TESTS_ONLY": "0"}, {"MODEL_API_KEY": ""},
+                       {"AINGEL_REAL_DATA": "1"}):
+            with self.subTest(change=change):
+                self.assertNotEqual(self.import_settings({**env, **change}).returncode, 0)
 
+    def test_production_modes(self):
+        """Production with consent (the target) and the owner's private test are both valid; inconsistent switches
+        are refused at start-up."""
+        public = self.environment()
+        public.update({"AINGEL_AI_MODE": "meta", "AINGEL_PRIVATE_OWN_MEDIA_TEST": "0", "AINGEL_REAL_DATA": "1",
+                       "AINGEL_SYNTHETIC_TESTS_ONLY": "0", "MODEL_API_KEY": "test-key"})
+        self.assertEqual(self.import_settings(public).returncode, 0)
+        self.assertEqual(self.import_settings({**public, "AINGEL_PRIVATE_OWN_MEDIA_TEST": "1"}).returncode, 0)
+        self.assertEqual(self.import_settings({**public, "AINGEL_META_ACCESS": "allowlist", "AINGEL_META_ALLOWED_USER_IDS": "3"}).returncode, 0)
+        self.assertEqual(self.import_settings({**public, "AINGEL_GEO_COUNTRY_HEADER": "X-AINGEL-Country"}).returncode, 0)
+        for change in ({"AINGEL_REAL_DATA": "0", "AINGEL_PRIVATE_OWN_MEDIA_TEST": "1"},
+                       {"AINGEL_SYNTHETIC_TESTS_ONLY": "1"}, {"AINGEL_AI_MODE": "mock"}, {"MODEL_API_KEY": ""},
+                       {"AINGEL_META_ACCESS": "everyone"}, {"AINGEL_META_ACCESS": "allowlist"},
+                       {"AINGEL_META_ACCESS": "allowlist", "AINGEL_META_ALLOWED_USER_IDS": "*"},
+                       {"AINGEL_GEO_COUNTRY_HEADER": "X-Country: VE"}):
+            with self.subTest(change=change):
+                self.assertNotEqual(self.import_settings({**public, **change}).returncode, 0)
 
     def test_required_values_fail_closed(self):
         for name in ("DJANGO_SECRET_KEY", "AINGEL_ENCRYPTION_KEY", "AINGEL_ALLOWED_HOSTS",
@@ -86,6 +112,20 @@ class ProductionSettingsTests(SimpleTestCase):
         env["AINGEL_META_REDIS_URL"] = env["AINGEL_REDIS_URL"]
         self.assertNotEqual(self.import_settings(env).returncode, 0)
 
+    def test_unsafe_settings_rejected(self):
+        cases = {
+            "DJANGO_DEBUG": "1", "DJANGO_SECRET_KEY": "short", "AINGEL_ENCRYPTION_KEY": "bad",
+            "AINGEL_ALLOWED_HOSTS": "*", "AINGEL_CSRF_TRUSTED_ORIGINS": "http://example.test",
+            "AINGEL_WEBSOCKET_ORIGINS": "https://elsewhere.test", "AINGEL_TRUSTED_PROXY_NETWORKS": "0.0.0.0/0",
+            "AINGEL_REDIS_URL": "redis://cache.example.test:6379/0", "AINGEL_REDIS_CA_CERT": "relative", "AINGEL_AI_MODE": "meta",
+            "AINGEL_REAL_DATA": "1", "AINGEL_HSTS_SECONDS": "-1", "AINGEL_PRIVATE_MEDIA_ROOT": "relative",
+            "AINGEL_META_LIMIT_PER_DAY": "-1", "AINGEL_META_LIMIT_PER_MINUTE": "not-a-number",
+        }
+        for name, value in cases.items():
+            with self.subTest(name=name):
+                env = self.environment()
+                env[name] = value
+                self.assertNotEqual(self.import_settings(env).returncode, 0)
 
 
 class TrustedProxyTests(SimpleTestCase):

@@ -20,6 +20,7 @@ import time
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
@@ -54,6 +55,12 @@ def model():
 
 class LiveConsumer(AsyncWebsocketConsumer):
     async def connect(self):
+        # The prototype forwards sensitive profile data and live media to a new provider.
+        # Keep it unavailable in production until provider-specific consent, revocation,
+        # video controls and account/budget limits are implemented and verified.
+        if settings.PRODUCTION:
+            await self.close(code=4403)
+            return
         self.upstream = None
         self.reader = None
         self.handle = ""

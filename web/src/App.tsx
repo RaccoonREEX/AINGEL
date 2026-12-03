@@ -1,6 +1,9 @@
+import DesktopDownload from "./components/DesktopDownload";
+import { speakLocally } from "./components/aingel/browserSpeech";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { WithProfile } from "./ui";
-import Auth, { Brand, type Who } from "./screens/Auth";
+import Auth, { AdultDeclaration, Brand, TerritoryDeclaration, territoryFields, type TerritoryPolicy, type Who } from "./screens/Auth";
+import { RedeemCode } from "./components/ConsentPanel";
 import Onboarding, { AcceptInvite } from "./screens/Onboarding";
 import Home from "./screens/Home";
 import SignTranslator from "./screens/SignTranslator";
@@ -12,7 +15,7 @@ import Memories from "./screens/Memories";
 import Ask from "./screens/Ask";
 import See from "./screens/See";
 import Activity from "./screens/Activity";
-import { api, APIError } from "./api";
+import { api, errorKey } from "./api";
 import Security from "./Security";
 import Hear from "./Hear";
 import FamilyFaces from "./FamilyFaces";
@@ -20,7 +23,6 @@ import { useCommunication } from "./Communication";
 import { initials } from "./today";
 import { translator, type Key, type Locale } from "./i18n";
 import type { Profile, Session, User } from "./types";
-import { PairDialog, pendingPairCode, useExtensionAutoConnect } from "./components/PcConnect";
 
 type Tab =
   | "ask"
@@ -36,9 +38,10 @@ type Tab =
   | "activity"
   | "tools"
   | "signs"
+  | "desktop"
   | "more";
 const primaryTabs: Tab[] = ["ask", "dashboard", "signs", "see", "hear", "memory", "messages", "circle"];
-const accountTabs: Tab[] = ["settings", "security", "familyFaces", "tools", "activity"];
+const accountTabs: Tab[] = ["settings", "security", "familyFaces", "tools", "desktop", "activity"];
 const mobileTabs: Tab[] = ["ask", "dashboard", "memory", "circle", "more"];
 type Task = () => Promise<void>;
 
@@ -56,14 +59,21 @@ export default function App() {
   const [notice, setNotice] = useState(""),
     [error, setError] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
+  // The terms the 18+ declaration refers to; sent back as-is (the server rejects a stale version).
+  const [termsVersion, setTermsVersion] = useState("");
+  const [speechVersion, setSpeechVersion] = useState("");
+  // Meta's Restricted Territories (backend care.territory): the policy version and the list, from the session.
+  const [territories, setTerritories] = useState<TerritoryPolicy>({ version: "", list: {} });
+  const keepTerritories = (session: Session) => {
+    if (session.territory_version) setTerritories({ version: session.territory_version, list: session.restricted_territories ?? {} });
+  };
+  const [focusConsent, setFocusConsent] = useState(false);
   const [version, setVersion] = useState(0);
   const [homeKey, setHomeKey] = useState(0);
   const [question, setQuestion] = useState<string | undefined>();
   const [signup, setSignup] = useState<{ who: Who; name: string }>({ who: "other", name: "" });
   const [supportOpen, setSupportOpen] = useState(false);
-  const [pairCode, setPairCode] = useState(pendingPairCode);
   const profile = profiles.find((x) => x.id === selected);
-  useExtensionAutoConnect(profile);
   /** `notFound` names what a 404 means for this task (an invitation code, an account to invite…); generic otherwise. */
   const run = async (task: Task, notFound: Key = "errorGeneric") => {
     setBusy(true);
@@ -72,24 +82,7 @@ export default function App() {
     try {
       await task();
     } catch (e) {
-      let key: Key = "errorGeneric";
-      if (e instanceof APIError) {
-        const detail = JSON.stringify(e.detail);
-        // Not a Meta failure: the account has not authorized sending data to Meta (enabled in Personalizar).
-        if (detail.includes("privacy_review_required")) key = "errorPrivacy";
-        else if (detail.includes("mfa_")) key = "mfaError";
-        else if (detail.includes("face_") || detail.includes("self_enrollment")) key = "faceError";
-        else if (detail.includes("credentials_invalid")) key = "errorAuth";
-        else if (detail.includes("registration_invalid")) key = "errorRegister";
-        else if (detail.includes("care_circle_full")) key = "errorFull";
-        else if (detail.includes("image_")) key = "errorImage";
-        else if (detail.includes("meta_") || detail.includes("sam_") || detail.includes("privacy_review")) key = "errorMeta";
-        else if (detail.includes("observation_")) key = "errorFuture";
-        else if (e.status === 403) key = "noAccess";
-        else if (e.status === 404) key = notFound;
-        else if (e.status === 429) key = "errorGeneric";
-      }
-      setError(t(key));
+      setError(t(errorKey(e, notFound)));
     } finally {
       setBusy(false);
     }
@@ -104,6 +97,9 @@ export default function App() {
     api<Session>("auth/session/")
       .then(async (result) => {
         setUser(result.user);
+        setTermsVersion(result.terms_version ?? "");
+        setSpeechVersion(result.speech_service_version ?? "");
+        keepTerritories(result);
         setMfaRequired(!!result.mfa_required);
         if (result.user) await loadProfiles();
       })
@@ -118,7 +114,17 @@ export default function App() {
     if (session.mfa_required) { setMfaRequired(true); return; }
     setMfaRequired(false);
     setUser(session.user);
+    if (session.terms_version) setTermsVersion(session.terms_version);
+    if (session.speech_service_version) setSpeechVersion(session.speech_service_version);
+    keepTerritories(session);
+    if (session.user?.territory !== "outside_restricted") return;  // the territory gate comes first
     await loadProfiles();
+  };
+  /** After a code: the profile is now this account's own (role subject); open its permissions. */
+  const redeemed = async (id: string) => {
+    await loadProfiles(id);
+    go("settings");
+    setFocusConsent(true);
   };
   const logout = () =>
     void run(async () => {
@@ -144,6 +150,15 @@ export default function App() {
     run,
     date,
     currentUser: user?.username,
+    speech: {
+      identity: `${user?.id ?? ""}:${profile?.id ?? ""}`,
+      accepted: !!user?.speech_service,
+      decide: async (accept: boolean) => {
+        const session = await api<Session>("auth/speech-service/", "POST", { accept, version: speechVersion });
+        setUser(session.user);
+        return !!session.user?.speech_service;
+      },
+    },
     refresh: async () => {
       await loadProfiles();
       setNotice(t("saved"));
@@ -152,15 +167,19 @@ export default function App() {
   const go = (next: Tab, ask?: string) => {
     if (next === "ask" && (tab === "ask" || ask)) setHomeKey((k) => k + 1);
     setQuestion(ask);
+    setFocusConsent(false);
     setTab(next);
     setError("");
     setNotice("");
     window.scrollTo({ top: 0 });
   };
   const label = (x: Tab) =>
-    x === "ask" ? L("Asistente", "Assistant") : x === "more" ? L("Más", "More") : x === "tools" ? L("Conversación IA", "AI chat") : x === "signs" ? L("Traductor de señas", "Sign translator") : t(x);
-  // Every function is there from the first day; the preferences only change how things look and sound.
-  const visible = (x: Tab) => x !== "activity" || profile?.role === "owner";
+    x === "ask" ? L("Asistente", "Assistant") : x === "more" ? L("Más", "More") : x === "tools" ? L("Conversación IA", "AI chat") : x === "signs" ? L("Traductor de señas", "Sign translator") : x === "desktop" ? L("AINGEL para tu computadora", "AINGEL for your computer") : t(x);
+  const visible = (x: Tab) =>
+    (x !== "activity" || profile?.role === "owner") &&
+    !(x === "see" && profile?.preferences.visual_assistance === false) &&
+    !(x === "hear" && profile?.preferences.hearing_assistance === false) &&
+    !(x === "memory" && profile?.preferences.memory_assistance === false);
   const prefs = profile?.preferences;
   const rootClass = `${prefs?.large_text ? "large-text " : ""}${prefs?.high_contrast ? "high-contrast " : ""}${prefs?.reduced_motion ? "reduced-motion " : ""}`;
 
@@ -171,11 +190,41 @@ export default function App() {
       <div className={rootClass}>
         <a href="#main" className="skip">{L("Saltar al contenido", "Skip to content")}</a>
         <Auth
-          t={t} locale={locale} setLocale={setLocale} busy={busy} error={error} mfaRequired={mfaRequired}
+          t={t} locale={locale} setLocale={setLocale} busy={busy} error={error} mfaRequired={mfaRequired} territories={territories}
           onLogin={(data) => void run(async () => signedIn(await api<Session>("auth/login/", "POST", data)))}
-          onRegister={(data, extra) => void run(async () => { setSignup(extra); await signedIn(await api<Session>("auth/register/", "POST", data)); })}
+          onRegister={(data, extra) => void run(async () => { setSignup(extra); await signedIn(await api<Session>("auth/register/", "POST", { ...data, terms_version: termsVersion })); })}
           onMfa={(code) => void run(async () => signedIn(await api<Session>("auth/mfa/verify/", "POST", { code })))}
         />
+      </div>
+    );
+
+  // Accounts from before the age policy declare it before anything else (Meta endpoints refuse them until then).
+  if (!user.adult_declared)
+    return (
+      <div className={rootClass}>
+        <a href="#main" className="skip">{L("Saltar al contenido", "Skip to content")}</a>
+        <AdultDeclaration t={t} locale={locale} setLocale={setLocale} busy={busy} error={error} username={user.username} onLogout={logout}
+          onDeclare={() => void run(async () => {
+            const session = await api<Session>("auth/adult/", "POST", { adult: true, terms_version: termsVersion });
+            setTermsVersion(session.terms_version ?? termsVersion);
+            setUser(session.user);
+          })} />
+      </div>
+    );
+
+  // Meta's Restricted Territories: accounts from before the policy answer once; «inside» keeps AINGEL closed.
+  if (user.territory !== "outside_restricted")
+    return (
+      <div className={rootClass}>
+        <a href="#main" className="skip">{L("Saltar al contenido", "Skip to content")}</a>
+        <TerritoryDeclaration t={t} locale={locale} setLocale={setLocale} busy={busy} error={error} username={user.username}
+          current={user.territory ?? null} territories={territories} onLogout={logout}
+          onDeclare={(answer) => void run(async () => {
+            const session = await api<Session>("auth/territory/", "POST", territoryFields(answer, territories.version));
+            keepTerritories(session);
+            setUser(session.user);
+            if (session.user?.territory === "outside_restricted") await loadProfiles();
+          })} />
       </div>
     );
 
@@ -184,7 +233,7 @@ export default function App() {
       <div className={rootClass}>
         <a href="#main" className="skip">{L("Saltar al contenido", "Skip to content")}</a>
         {error && <p className="toast toast--error" role="alert">{error}</p>}
-        <Onboarding {...context} who={signup.who} ownName={signup.name} username={user.username} onLogout={logout} onCreated={async (id) => { await loadProfiles(id); go("ask"); }} />
+        <Onboarding {...context} who={signup.who} ownName={signup.name} username={user.username} onLogout={logout} onCreated={async (id) => { await loadProfiles(id); go("ask"); }} onRedeemed={redeemed} />
       </div>
     );
 
@@ -239,11 +288,17 @@ export default function App() {
         ) : tab === "dashboard" ? (
           <div className="page page--wide"><Routines key={profile.id} {...context} profile={profile} version={version} onAsk={(q) => go("ask", q)} /></div>
         ) : tab === "more" ? (
-          <MorePage tabs={([...primaryTabs.filter((x) => !mobileTabs.includes(x)), "familyFaces", "tools"] as Tab[]).filter(visible)} account={["settings", "security", "activity"].filter((x) => visible(x as Tab)) as Tab[]} label={label} es={es} onGo={go} onSupport={() => setSupportOpen(true)} t={t} locale={locale} setLocale={setLocale} onLogout={logout} />
+          <MorePage tabs={([...primaryTabs.filter((x) => !mobileTabs.includes(x)), "familyFaces", "tools", "desktop"] as Tab[]).filter(visible)} account={["settings", "security", "activity"].filter((x) => visible(x as Tab)) as Tab[]} label={label} es={es} onGo={go} onSupport={() => setSupportOpen(true)} t={t} locale={locale} setLocale={setLocale} onLogout={logout} />
         ) : (
-          <Page title={label(tab)} subtitle={`${profile.display_name} · ${t(profile.role)}`}>
+          <Page title={label(tab)} subtitle={`${profile.display_name} · ${t(profile.role)}`} badge={profile.ready ? undefined : t("draft")}>
             {!profile.ready && tab === "circle" && <p className="callout">{t("incomplete")}</p>}
-            <ProfileContent key={`${profile.id}:${tab}`} {...context} profile={profile} tab={tab} version={version} />
+            <ProfileContent key={`${profile.id}:${tab}`} {...context} profile={profile} tab={tab} version={version} focusConsent={focusConsent} />
+            {tab === "settings" && (
+              <section className="panel join-extra">
+                <h2>{L("Tengo un código de AINGEL", "I have an AINGEL code")}</h2>
+                <RedeemCode {...context} onRedeemed={redeemed} />
+              </section>
+            )}
             {tab === "circle" && (
               <section className="panel join-extra">
                 <h2>{t("acceptInvite")}</h2>
@@ -257,7 +312,6 @@ export default function App() {
         {mobileTabs.filter(visible).map((x) => navButton(x, "tab"))}
       </nav>
       {supportOpen && profile && <SupportDialog profile={profile} t={t} onClose={() => setSupportOpen(false)} />}
-      {pairCode && profile && <PairDialog profile={profile} code={pairCode} onClose={() => setPairCode("")} />}
     </div>
   );
 }
@@ -292,8 +346,8 @@ function MorePage({ tabs, account, label, es, onGo, onSupport, t, locale, setLoc
   t: ReturnType<typeof translator>; locale: Locale; setLocale: (l: Locale) => void; onLogout: () => void;
 }) {
   const desc: Partial<Record<Tab, string>> = es
-    ? { signs: "Voz a señas y señas a voz o texto", see: "Describir fotos y pantalla, interpretar dibujos", hear: "Subtítulos y lengua de señas", messages: "Mensajes de tu círculo", familyFaces: "Quién es quién", tools: "Preguntas y fuentes de salud" }
-    : { signs: "Voice to signs and signs to voice or text", see: "Describe photos and screen, interpret drawings", hear: "Captions and sign language", messages: "Messages from your circle", familyFaces: "Who is who", tools: "Questions and health sources" };
+    ? { signs: "Voz a señas y señas a voz o texto", see: "Describir lo que tienes delante", hear: "Subtítulos y lengua de señas", messages: "Mensajes de tu círculo", familyFaces: "Reconocimiento experimental", tools: "Preguntas y fuentes de salud" }
+    : { signs: "Voice to signs and signs to voice or text", see: "Describe what’s in front of you", hear: "Captions and sign language", messages: "Messages from your circle", familyFaces: "Experimental recognition", tools: "Questions and health sources" };
   return (
     <div className="more">
       <h1>{es ? "Más" : "More"}</h1>
@@ -318,7 +372,7 @@ function MorePage({ tabs, account, label, es, onGo, onSupport, t, locale, setLoc
       </div>
       <div className="more-support">
         <button type="button" className="btn btn-outline-navy btn-lg" onClick={onSupport}>{t("supportButton")}</button>
-        
+        <span>{t("supportNoCall")}</span>
       </div>
     </div>
   );
@@ -334,14 +388,13 @@ function SupportDialog({ profile, t, onClose }: { profile: Profile; t: ReturnTyp
     const u = new SpeechSynthesisUtterance(text);
     u.lang = profile.locale;
     u.rate = value?.pace === "slow" ? 0.8 : 1;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
+    speakLocally(u);
   };
   return (
     <dialog ref={ref} className="support-dialog" onClose={onClose} aria-labelledby="support-title">
       <h2 id="support-title">{t("supportButton")}</h2>
       <p className="support-text" aria-live="polite">{text}</p>
-      {t("supportNoCall") && <p className="hint">{t("supportNoCall")}</p>}
+      <p className="hint">{t("supportNoCall")}</p>
       <div className="actions">
         <button type="button" className="btn btn-outline btn-pill" onClick={read}>{t("readAnswer")}</button>
         <button type="button" className="btn btn-primary btn-pill" onClick={() => ref.current?.close()}>{t("close")}</button>
@@ -350,7 +403,7 @@ function SupportDialog({ profile, t, onClose }: { profile: Profile; t: ReturnTyp
   );
 }
 
-function ProfileContent(props: WithProfile & { tab: Tab; version: number }) {
+function ProfileContent(props: WithProfile & { tab: Tab; version: number; focusConsent: boolean }) {
   switch (props.tab) {
     case "settings":
       return <Settings {...props} />;
@@ -366,6 +419,8 @@ function ProfileContent(props: WithProfile & { tab: Tab; version: number }) {
       return <Memories {...props} />;
     case "tools":
       return <Ask {...props} />;
+    case "desktop":
+      return <DesktopDownload locale={props.locale} />;
     case "see":
       return <See {...props} />;
     case "hear":

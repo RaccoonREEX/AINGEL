@@ -16,7 +16,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from assistance.scene import normalize_image
 from .crypto import decrypt, encrypt
-from .faces import embeddings
+from .faces import embeddings, require_enabled
 from .models import FamilyFace, KnownFace
 from .permissions import access, audit
 
@@ -83,6 +83,7 @@ def best_match(embedding, people):
 
 def identify(profile, image):
     """Faces in [image] (normalized JPEG), each with its box and the person it matches, or None."""
+    require_enabled()
     people = candidates_for(profile)
     found = []
     for face in embeddings(image):

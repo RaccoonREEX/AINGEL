@@ -1,23 +1,31 @@
 {
   "name": "aingel-web",
   "private": true,
+  "license": "SEE LICENSE IN ../LICENSE",
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
+    "test:private-media": "node scripts/test-private-media.mjs",
+    "test:synthetic-conversation": "node scripts/test-synthetic-conversation.mjs",
     "export:android-hands": "vite build --ssr scripts/export-hands3d.ts --outDir .export-hands3d --emptyOutDir && node .export-hands3d/export-hands3d.js",
-    "build:extension": "node extension/build.mjs"
+    "test:browser-speech": "node scripts/test-browser-speech.mjs",
+    "test:revocation": "node scripts/test-revocation.mjs",
+    "test:vision": "node scripts/test-vision.mjs",
+    "test:documents": "node scripts/test-documents.mjs",
+    "test:sign-registry": "node scripts/test-sign-registry.mjs",
+    "test:desktop-download": "node scripts/test-desktop-download.mjs",
+    "test:territory": "node scripts/test-territory.mjs"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^0.10.21",
+    "@mediapipe/tasks-vision": "0.10.21",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "0.184.0"
   },
   "devDependencies": {
-    "@types/chrome": "^0.0.287",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "0.184.1",

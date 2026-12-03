@@ -5,8 +5,7 @@ import type { Context, WithProfile } from "../ui";
 import type { Key } from "../i18n";
 import { activityLabel } from "../i18n";
 import CommunicationSettings from "../Communication";
-import ExtensionConnect from "../components/ExtensionConnect";
-import { PcAgentPanel } from "../components/PcConnect";
+import ConsentPanel from "../components/ConsentPanel";
 import type {
   Circle,
   Member,
@@ -27,19 +26,13 @@ const prefKeys = [
   "reduced_motion",
   "simple_instructions",
 ] as const;
-export default function Settings({
-  profile,
-  t,
-  locale,
-  busy,
-  run,
-  refresh,
-}: WithProfile) {
+export default function Settings(props: WithProfile & { focusConsent?: boolean }) {
+  const { profile, t, busy, run, refresh, focusConsent } = props;
   const [draft, setDraft] = useState(profile);
   const editable = profile.permissions.configure;
-  // role is computed by the server for the signed-in user (ProfileSerializer.get_role).
-  const owner = profile.role === "owner";
-  const es = locale !== "en-US";
+  // role is computed by the server for the signed-in user; the person's own decisions come first for them.
+  const consent = <ConsentPanel {...props} autoFocus={focusConsent} />;
+  const subject = profile.role === "subject";
   const field = (
     key:
       | "display_name"
@@ -75,7 +68,9 @@ export default function Settings({
   );
   return (
     <>
+      {subject && consent}
       <section className="panel">
+        <p className="hint">{t("privacyLocal")}</p>
         {!editable && <p className="callout">{t("readOnly")}</p>}
         <form
           onSubmit={(e) => {
@@ -111,9 +106,9 @@ export default function Settings({
               {field("timezone", "timezone")}
               {field("emergency_contact", "emergencyContact")}
             </div>
-            {t("emergencyHint") && <p className="hint">{t("emergencyHint")}</p>}
+            <p className="hint">{t("emergencyHint")}</p>
             {field("allergies", "allergies", true)}
-            {t("allergiesHint") && <p className="hint">{t("allergiesHint")}</p>}
+            <p className="hint">{t("allergiesHint")}</p>
             {field("support_notes", "supportNotes", true)}
             <p className="hint">{t("supportHint")}</p>
             <h2>{t("preferences")}</h2>
@@ -141,9 +136,9 @@ export default function Settings({
           </fieldset>
         </form>
       </section>
+      {/* Only the person decides, one purpose at a time; others see statuses (backend care.consent). */}
+      {!subject && consent}
       <CommunicationSettings profile={profile} t={t} busy={busy} run={run} />
-      <PcAgentPanel profile={profile} />
-      <ExtensionConnect profile={profile} />
     </>
   );
 }

@@ -4,14 +4,14 @@ export const es = {
     "Estoy aquí contigo. Podemos ir paso a paso. Si quieres, busca a alguien de confianza.",
   supportCaregiverResponse:
     "Si deseas ayuda, pide apoyo a tu cuidador o a alguien de confianza.",
-  supportNoCall: "",
+  supportNoCall: "Este botón no realiza llamadas ni envía alertas.",
   chatTitle: "Conversación con AINGEL",
   chatIntro:
-    "Pregunta lo que quieras.",
+    "Haz una pregunta. Puedes elegir una fuente educativa en la sección de abajo. Cada respuesta se procesa de manera independiente.",
   chatPrivacy:
-    "",
+    "La pregunta, las opciones generales de comunicación y, si la eliges, una fuente pública se envían a Meta solo si la persona lo permitió («Enviar tus preguntas a Meta», en Personalizar). No se envían recuerdos ni notas del perfil.",
   chatConsent:
-    "",
+    "Confirmo que mi pregunta es sintética y autorizo enviarla a Meta para esta prueba.",
   chatQuestion: "Tu pregunta",
   chatSend: "Preguntar a AINGEL",
   chatUseSource: "Usar esta fuente en la pregunta",
@@ -20,7 +20,7 @@ export const es = {
   chatRemoveSource: "Quitar fuente",
   communicationTitle: "Cómo quiere comunicarse",
   communicationIntro:
-    "Configúralo junto con la persona.",
+    "Configura estas preferencias junto con la persona. Son individuales y no se deducen de una enfermedad.",
   preferredName: "Nombre preferido",
   addressing: "Forma de trato",
   addressNeutral: "Neutral",
@@ -44,10 +44,42 @@ export const es = {
   signAsl: "American Sign Language (ASL)",
   signOther: "Otra lengua de señas",
   communicationNotes: "Otras preferencias de comunicación",
+  prioritySupport: "Apoyo prioritario",
+  prioritySupportHelp: "El tipo de apoyo que AINGEL debe atender primero.",
+  prioritySupportMeta:
+    "Solo se envía a Meta si la persona autoriza «Personalizar con tu perfil».",
+  prioVisual: "Visual",
+  prioAuditory: "Auditivo",
+  prioCognitive: "Cognitivo",
+  prioCommunication: "Comunicación",
+  prioNone: "Ninguno",
+  detailLevel: "Explicaciones",
+  detailHelp: "Cuánto explica AINGEL en cada respuesta.",
+  detailBrief: "Breves",
+  detailDetailed: "Detalladas",
+  spontaneous: "Descripciones espontáneas del entorno (vigilancia continua)",
+  spontaneousHelp:
+    "Cuántas veces AINGEL describe lo que ve, sin que se lo pidan, mientras vigila.",
+  spontFew: "Pocas",
+  spontNormal: "Normales",
+  spontMany: "Muchas",
+  repeatImportant: "Repetir lo importante al final",
+  repeatHelp: "AINGEL termina cada respuesta repitiendo lo más importante.",
+  repeatYes: "Sí",
+  repeatNo: "No",
+  dataLegendTitle: "Qué se queda en AINGEL y qué puede ir a Meta",
+  dataLegendStyleTag: "Acompañan las solicitudes a Meta, como categorías:",
+  dataLegendStyle:
+    "trato, longitud de frase, ritmo, un paso a la vez, explicaciones, repetir lo importante, descripciones espontáneas y qué hacer si pide apoyo. Sin nombres ni notas.",
+  dataLegendPriorityTag: "Solo con autorización:",
+  dataLegendPriority:
+    "el apoyo prioritario, si la persona autoriza «Personalizar con tu perfil».",
+  dataLegendLocalTag: "Se quedan en AINGEL:",
+  dataLegendLocal: "el nombre preferido y las notas libres.",
   communicationScope:
-    "",
+    "El saludo, la velocidad, las listas y el botón de apoyo en Preguntar aplican estas opciones. Las notas se guardan; aún no dirigen una conversación automática.",
   signNotAvailable:
-    "",
+    "No hay traducción libre ni avatar en tiempo real. Puede haber videos revisados para frases completas; los subtítulos son texto.",
   knowledgeReadSummary: "Leer resumen completo",
   knowledgeTitle: "Información de salud con fuente",
   knowledgeIntro:
@@ -78,19 +110,19 @@ export const es = {
 
   hear: "Escuchar",
   hearIntro:
-    "Subtítulos en vivo y señas de AINGEL.",
+    "Subtítulos con Meta Voice Transcribe. El servidor envía el audio a Meta y no lo guarda localmente.",
   hearPrivacy:
-    "",
+    "Se envía el audio real del micrófono a Meta con la autorización dada al crear la cuenta. Mientras la cuenta use créditos gratuitos, Meta advierte que puede usar el contenido para mejorar sus productos. Avisa a quienes hablan cerca de que se está subtitulando.",
   hearConsent:
-    "",
+    "Voy a reproducir voz sintética sin datos personales y autorizo enviarla a Meta.",
   hearStart: "Iniciar subtítulos",
   hearStop: "Detener micrófono",
-  micActive: "Micrófono activo",
+  micActive: "Micrófono activo · enviando audio a Meta",
   micOff: "Micrófono apagado",
   hearError:
     "No se pudo mantener la transcripción. Revisa el permiso del micrófono y vuelve a intentarlo.",
   hearLimit:
-    "",
+    "Una sesión por cuenta, máximo 10 minutos. Al salir de esta pantalla, el micrófono se detiene.",
   security: "Seguridad",
   mfaTitle: "Verificación en dos pasos",
   mfaIntro:
@@ -110,12 +142,12 @@ export const es = {
     "Guárdalos de forma privada antes de cerrar. Cada código sirve una sola vez. Solo se muestran ahora.",
   mfaError:
     "No se pudo verificar el código. Comprueba la hora del teléfono, espera un código nuevo o utiliza un código de recuperación.",
-  familyFaces: "Personas",
+  familyFaces: "Familiares",
   faceTitle: "Reconocimiento de familiares · experimental",
   faceIntro:
     "Cada familiar registra su propia foto con consentimiento. El análisis ocurre en el backend local: la foto se descarta y se conserva una plantilla cifrada por 30 días. No identifica a personas fuera de tu círculo.",
   faceWarning:
-    "Puede equivocarse. Dirá «podría ser».",
+    "Puede equivocarse. AINGEL dirá “podría ser”, nunca confirmará una identidad. No tiene verificación de presencia real y no se usa para iniciar sesión.",
   faceOwnerConsent:
     "Quiero habilitar este apoyo para mi AINGEL y entiendo sus límites.",
   faceEnable: "Habilitar reconocimiento familiar",
@@ -139,17 +171,21 @@ export const es = {
     "No se detectó un rostro claro. Prueba con mejor iluminación y un rostro más grande.",
   faceError:
     "No se pudo procesar el rostro. Revisa el consentimiento y usa una foto clara con un solo rostro para registrarte.",
+  faceServerOff:
+    "El reconocimiento de familiares está desactivado temporalmente en el servidor. No se procesa ningún rostro; puedes consultar y retirar tus autorizaciones.",
+  faceConsentChanged:
+    "Una autorización cambió mientras se procesaba la imagen: el resultado se descartó.",
   locate: "Localizar objeto",
   objectPrompt: "Objeto que quieres encontrar",
   objectPromptHint:
-    "Ejemplos: llaves, gafas, taza.",
+    "Una sola cosa. Ejemplos: llaves, gafas, taza, círculo rojo. Para otros objetos, usa un nombre corto en inglés.",
   notFound: "No encontré ese objeto en esta imagen.",
   matches: "Coincidencias visuales",
   left: "En la zona izquierda de la imagen",
   right: "En la zona derecha de la imagen",
   center: "En la zona central de la imagen",
   samHint:
-    "",
+    "La máscara y el recuadro son aproximados. No indican distancia ni una ruta segura.",
   tagline: "El mundo, a tu manera.",
   intro:
     "Un compañero para ver, comunicar y recordar, con tu círculo de apoyo cerca.",
@@ -186,6 +222,7 @@ export const es = {
   activity: "Actividad",
   owner: "Usuario principal",
   caregiver: "Familiar / cuidador",
+  subject: "Tu propio perfil",
   selectProfile: "AINGEL de",
   noProfiles: "Todavía no tienes un AINGEL vinculado.",
   createProfile: "Crear mi AINGEL",
@@ -193,13 +230,13 @@ export const es = {
   acceptInvite: "Aceptar invitación",
   inviteCode: "Código de invitación",
   inviteHint:
-    "Pega el código que te compartieron.",
+    "Entra con la cuenta invitada y pega el código que te compartió el usuario principal. No se envían correos automáticamente.",
   incomplete:
-    "Invita a un familiar o cuidador para completar tu círculo.",
+    "Configuración pendiente: invita al menos a un familiar o cuidador para completar tu círculo.",
   ready: "Círculo configurado",
   draft: "Borrador",
   circleRule:
-    "De 1 a 4 cuidadores.",
+    "De 1 a 4 cuidadores por AINGEL. Las invitaciones pendientes reservan una plaza durante 7 días. Puedes revocar cualquier acceso; sin cuidadores, el perfil vuelve a borrador.",
   invite: "Invitar cuidador",
   relationship: "Relación con la persona",
   relationHint: "Hija, padre, amigo, cuidadora…",
@@ -223,16 +260,16 @@ export const es = {
   timezone: "Zona horaria",
   allergies: "Alergias y precauciones comunicadas",
   allergiesHint:
-    "",
+    "Registra únicamente información conocida. AINGEL no verifica alergias ni recomienda tratamientos.",
   supportNotes: "Necesidades y preferencias de apoyo",
   supportHint:
     "Instrucciones cortas, ayuda para caminar, alimentos a evitar, preferencias sensoriales…",
   emergencyContact: "Contacto de apoyo (opcional)",
   emergencyHint:
-    "",
+    "Solo información de referencia; AINGEL no llama ni envía alertas automáticamente.",
   preferences: "Cómo prefieres recibir ayuda",
   privacyLocal:
-    "",
+    "Los datos del perfil se guardan en el servidor local. Lo que se envía a Meta depende de las autorizaciones de abajo.",
   visual_assistance: "Ayuda visual",
   hearing_assistance: "Apoyo con subtítulos",
   memory_assistance: "Apoyo para recordar",
@@ -251,7 +288,7 @@ export const es = {
   weekdays: "Días",
   instructions: "Instrucciones aportadas por la persona o cuidador",
   medicationHint:
-    "",
+    "Para medicinas, copia solo indicaciones ya prescritas o verificadas por la persona responsable. AINGEL no calcula dosis ni confirma que se haya tomado una medicina.",
   sleep: "Dormir",
   wake: "Despertar",
   medicine: "Medicina",
@@ -280,7 +317,7 @@ export const es = {
   originalLanguage: "Idioma original",
   memoryTitle: "Recuerdos con procedencia",
   memoryNote:
-    "Se guardan 7 días.",
+    "Son observaciones comunicadas por una persona, no una garantía de la ubicación actual. Se conservan 7 días. Guardar una foto aquí no la envía a Meta.",
   entity: "Objeto",
   location: "Dónde lo viste",
   observedAt: "Cuándo lo viste",
@@ -296,7 +333,7 @@ export const es = {
   ownerMemory: "Solo el usuario principal puede guardar o eliminar recuerdos.",
   userReport: "Observación comunicada por una persona",
   askIntro:
-    "Consulta tus rutinas, mensajes y recuerdos.",
+    "Consulta tus datos guardados. Cada respuesta muestra su procedencia; AINGEL no inventa recuerdos.",
   findMemory: "¿Dónde vi este objeto?",
   getRoutines: "¿Qué tengo que hacer hoy?",
   getMessages: "¿Qué me han dicho?",
@@ -306,24 +343,24 @@ export const es = {
   lastReported: "La última observación registrada indica",
   evidenceMode: "Consulta local de datos guardados",
   seeIntro:
-    "Sube una foto y AINGEL te dice qué hay.",
+    "Describe una imagen con Meta Muse Spark 1.3 con el nivel de detalle que elijas, y sigue preguntando sobre ella.",
   syntheticOnly:
-    "",
+    "Las imágenes sintéticas incluidas las dibuja el servidor y no muestran a personas reales. Para probar una imagen propia en el entorno privado, confirma su uso antes de cada envío y habilita la cámara y Meta en Personalizar. El servidor decide si permite la prueba.",
   chooseImage: "Seleccionar imagen",
-  useFixture: "Usar imagen de ejemplo",
+  useFixture: "Usar imagen sintética incluida",
   syntheticConsent:
-    "",
+    "Confirmo que esta imagen es sintética y no contiene datos personales.",
   analyze: "Describir imagen",
   result: "Descripción",
-  mock: "Modo de prueba",
-  meta: "Gemini",
+  mock: "Modo de prueba: sin inferencia real",
+  meta: "Inferencia real con Meta",
   latency: "Tiempo de la llamada",
   speak: "Leer en voz alta",
   stopSpeaking: "Detener lectura",
   noVoice: "No hay una voz disponible para este idioma en el navegador.",
   preview: "Vista previa de la imagen seleccionada",
   activityNote:
-    "",
+    "Registro de cambios y accesos. No contiene el texto de los recuerdos ni de los datos de salud.",
   noActivity: "No hay eventos registrados.",
   noAccess: "No tienes permiso para esta acción.",
   errorGeneric:
@@ -337,12 +374,33 @@ export const es = {
   errorTarget:
     "No se encontró esa cuenta. El familiar debe crear su propia cuenta antes de ser invitado.",
   errorImage: "Usa una imagen JPEG, PNG o WebP válida de hasta 5 MiB.",
-  errorMeta: "No pude analizarlo. Inténtalo otra vez.",
+  errorMeta: "Meta no pudo completar el análisis. Inténtalo de nuevo.",
   errorPrivacy:
-    "No pude responder. Inténtalo otra vez.",
+    "El servidor no autorizó esta solicitud. Revisa los permisos en Personalizar y la confirmación de prueba, si corresponde.",
   errorSession: "Tu sesión no permite esta acción. Vuelve a iniciar sesión.",
   errorFuture:
     "La fecha de observación debe estar dentro de los últimos 7 días y no puede estar en el futuro.",
+  errorAdult:
+    "AINGEL es solo para personas adultas. Esta cuenta debe declarar que tiene 18 años o más.",
+  errorTerritoryDeclare:
+    "Antes de usar la IA de Meta, indica si estás en alguno de los territorios donde Meta no permite su servicio.",
+  errorTerritory:
+    "AINGEL no puede usar la IA de Meta desde los territorios donde Meta no permite su servicio.",
+  errorMinor:
+    "AINGEL no admite perfiles de menores de 18 años, ni siquiera con la autorización de una persona adulta.",
+  errorSubjectOnly:
+    "Solo la persona puede decidir sobre sus propios datos, desde su propia cuenta.",
+  errorLegalReview:
+    "Este perfil espera una revisión legal. No se activa nada hasta entonces.",
+  errorConsentCode:
+    "El código no es válido, ya se usó o venció. Pide un código nuevo.",
+  errorNotPending: "Este perfil ya no espera la decisión de la persona.",
+  errorConsentsMoved:
+    "Las autorizaciones ahora las decide la propia persona, una por una, en Personalizar.",
+  errorConsentChanged:
+    "La autorización cambió; no se muestra la respuesta anterior.",
+  errorSubjectConfirm: "Primero hay que confirmar de quién es este perfil.",
+  errorSubjectConfirmed: "Ya se confirmó de quién es este perfil.",
 } as const;
 
 const en: Record<keyof typeof es, string> = {
@@ -351,14 +409,14 @@ const en: Record<keyof typeof es, string> = {
     "I am here with you. We can take this one step at a time. You can ask someone you trust for help.",
   supportCaregiverResponse:
     "If you want help, ask your caregiver or someone you trust.",
-  supportNoCall: "",
+  supportNoCall: "This button does not make calls or send alerts.",
   chatTitle: "Conversation with AINGEL",
   chatIntro:
-    "Ask anything.",
+    "Ask a question. You can choose an educational source below. Each answer is handled independently.",
   chatPrivacy:
-    "",
+    "Your question, general communication settings and any selected public source are sent to Meta only if the person allowed it (“Send your questions to Meta”, in Personalize). Profile memories and notes are not sent.",
   chatConsent:
-    "",
+    "I confirm my question is synthetic and consent to sending it to Meta for this test.",
   chatQuestion: "Your question",
   chatSend: "Ask AINGEL",
   chatUseSource: "Use this source in the question",
@@ -367,7 +425,7 @@ const en: Record<keyof typeof es, string> = {
   chatRemoveSource: "Remove source",
   communicationTitle: "How you prefer to communicate",
   communicationIntro:
-    "Set this up together with the person.",
+    "Set these preferences together with the person. They are individual and are not inferred from a diagnosis.",
   preferredName: "Preferred name",
   addressing: "Form of address",
   addressNeutral: "Neutral",
@@ -391,10 +449,42 @@ const en: Record<keyof typeof es, string> = {
   signAsl: "American Sign Language (ASL)",
   signOther: "Another sign language",
   communicationNotes: "Other communication preferences",
+  prioritySupport: "Priority support",
+  prioritySupportHelp: "The kind of support AINGEL should attend to first.",
+  prioritySupportMeta:
+    "Only sent to Meta if the person allows “Personalize with your profile”.",
+  prioVisual: "Visual",
+  prioAuditory: "Hearing",
+  prioCognitive: "Cognitive",
+  prioCommunication: "Communication",
+  prioNone: "None",
+  detailLevel: "Explanations",
+  detailHelp: "How much AINGEL explains in each answer.",
+  detailBrief: "Brief",
+  detailDetailed: "Detailed",
+  spontaneous: "Spontaneous descriptions of the surroundings (continuous watching)",
+  spontaneousHelp:
+    "How often AINGEL describes what it sees, without being asked, while watching.",
+  spontFew: "Few",
+  spontNormal: "Normal",
+  spontMany: "Many",
+  repeatImportant: "Repeat the key point at the end",
+  repeatHelp: "AINGEL ends each answer by repeating the most important point.",
+  repeatYes: "Yes",
+  repeatNo: "No",
+  dataLegendTitle: "What stays in AINGEL and what may go to Meta",
+  dataLegendStyleTag: "Sent with requests to Meta, as categories:",
+  dataLegendStyle:
+    "form of address, sentence length, pace, one step at a time, explanations, repeating the key point, spontaneous descriptions and what to do when support is requested. No names or notes.",
+  dataLegendPriorityTag: "Only with authorization:",
+  dataLegendPriority:
+    "priority support, if the person allows “Personalize with your profile”.",
+  dataLegendLocalTag: "Stay in AINGEL:",
+  dataLegendLocal: "the preferred name and free-text notes.",
   communicationScope:
-    "",
+    "The greeting, reading speed, lists and support button in Ask use these settings. Notes are saved but do not yet direct an automated conversation.",
   signNotAvailable:
-    "",
+    "Open-ended sign translation and an avatar are not available yet. Reviewed videos may be available for complete phrases; captions are text.",
   knowledgeReadSummary: "Read full summary",
   knowledgeTitle: "Source-backed health information",
   knowledgeIntro:
@@ -425,19 +515,19 @@ const en: Record<keyof typeof es, string> = {
 
   hear: "Hear",
   hearIntro:
-    "Live captions and AINGEL's signs.",
+    "Captions with Meta Voice Transcribe. The server sends audio to Meta and does not store it locally.",
   hearPrivacy:
-    "",
+    "Real microphone audio is sent to Meta under the authorization given when the account was created. While the account uses free credits, Meta warns it may use the content to improve its products. Let people speaking nearby know they are being captioned.",
   hearConsent:
-    "",
+    "I will play synthetic speech without personal information and consent to sending it to Meta.",
   hearStart: "Start captions",
   hearStop: "Stop microphone",
-  micActive: "Microphone on",
+  micActive: "Microphone active · sending audio to Meta",
   micOff: "Microphone off",
   hearError:
     "Could not maintain transcription. Check microphone permission and try again.",
   hearLimit:
-    "",
+    "One session per account, up to 10 minutes. Leaving this screen stops the microphone.",
   security: "Security",
   mfaTitle: "Two-step verification",
   mfaIntro:
@@ -457,12 +547,12 @@ const en: Record<keyof typeof es, string> = {
     "Save these privately before closing. Each code works once. They are only shown now.",
   mfaError:
     "Could not verify the code. Check your phone clock, wait for a new code or use a recovery code.",
-  familyFaces: "People",
+  familyFaces: "Family faces",
   faceTitle: "Family recognition · experimental",
   faceIntro:
     "Each family member registers their own photo with consent. Processing happens in the local backend: the photo is discarded and an encrypted template is kept for 30 days. It does not identify people outside your circle.",
   faceWarning:
-    "It can be wrong. It will say “could be”.",
+    "It can be wrong. AINGEL says “could be”, never confirms identity. There is no liveness verification and it is not used for sign-in.",
   faceOwnerConsent:
     "I want to enable this support for my AINGEL and understand its limits.",
   faceEnable: "Enable family recognition",
@@ -486,17 +576,21 @@ const en: Record<keyof typeof es, string> = {
     "No clear face was detected. Try better lighting and a larger face.",
   faceError:
     "Could not process the face. Check consent and use a clear single-face photo for enrollment.",
+  faceServerOff:
+    "Family recognition is temporarily turned off on the server. No face is processed; you can still review and withdraw your authorizations.",
+  faceConsentChanged:
+    "An authorization changed while the image was being processed: the result was discarded.",
   locate: "Locate object",
   objectPrompt: "Object to find",
   objectPromptHint:
-    "Examples: keys, glasses, cup.",
+    "One thing at a time. Examples: keys, glasses, cup, red circle. Use a short English noun phrase for other objects.",
   notFound: "I could not find that object in this image.",
   matches: "Visual matches",
   left: "In the left part of the image",
   right: "In the right part of the image",
   center: "In the center of the image",
   samHint:
-    "",
+    "Mask and box are approximate. They do not measure distance or provide a safe route.",
   tagline: "The world, your way.",
   intro:
     "A companion for seeing, communicating and remembering, with your care circle nearby.",
@@ -533,6 +627,7 @@ const en: Record<keyof typeof es, string> = {
   activity: "Activity",
   owner: "Primary user",
   caregiver: "Family / caregiver",
+  subject: "Your own profile",
   selectProfile: "AINGEL for",
   noProfiles: "You do not have a linked AINGEL yet.",
   createProfile: "Create my AINGEL",
@@ -540,13 +635,13 @@ const en: Record<keyof typeof es, string> = {
   acceptInvite: "Accept invitation",
   inviteCode: "Invitation code",
   inviteHint:
-    "Paste the code you were given.",
+    "Sign in to the invited account and paste the code shared by the primary user. No emails are sent automatically.",
   incomplete:
-    "Invite a relative or caregiver to complete your circle.",
+    "Setup pending: invite at least one family member or caregiver to complete your circle.",
   ready: "Circle configured",
   draft: "Draft",
   circleRule:
-    "1 to 4 caregivers.",
+    "1 to 4 caregivers per AINGEL. Pending invitations reserve a slot for 7 days. You can revoke any access; without caregivers, the profile returns to draft.",
   invite: "Invite caregiver",
   relationship: "Relationship to the person",
   relationHint: "Daughter, father, friend, caregiver…",
@@ -570,16 +665,16 @@ const en: Record<keyof typeof es, string> = {
   timezone: "Time zone",
   allergies: "Reported allergies and precautions",
   allergiesHint:
-    "",
+    "Record known information only. AINGEL does not verify allergies or recommend treatments.",
   supportNotes: "Support needs and preferences",
   supportHint:
     "Short instructions, mobility assistance, foods to avoid, sensory preferences…",
   emergencyContact: "Support contact (optional)",
   emergencyHint:
-    "",
+    "Reference only; AINGEL does not call or send alerts automatically.",
   preferences: "How you prefer to receive assistance",
   privacyLocal:
-    "",
+    "Profile data is stored on the local server. What is sent to Meta depends on the authorizations below.",
   visual_assistance: "Visual assistance",
   hearing_assistance: "Caption support",
   memory_assistance: "Memory support",
@@ -598,7 +693,7 @@ const en: Record<keyof typeof es, string> = {
   weekdays: "Days",
   instructions: "Instructions supplied by the person or caregiver",
   medicationHint:
-    "",
+    "For medicines, copy only instructions already prescribed or verified by the responsible person. AINGEL does not calculate doses or verify medicine intake.",
   sleep: "Sleep",
   wake: "Wake up",
   medicine: "Medicine",
@@ -627,7 +722,7 @@ const en: Record<keyof typeof es, string> = {
   originalLanguage: "Original language",
   memoryTitle: "Memories with provenance",
   memoryNote:
-    "Kept for 7 days.",
+    "These are observations reported by a person, not a guarantee of current location. Kept for 7 days. Saving an evidence photo here does not send it to Meta.",
   entity: "Object",
   location: "Where you saw it",
   observedAt: "When you saw it",
@@ -642,7 +737,7 @@ const en: Record<keyof typeof es, string> = {
   ownerMemory: "Only the primary user can save or delete memories.",
   userReport: "Observation reported by a person",
   askIntro:
-    "Check your routines, messages and memories.",
+    "Look up saved information. Each answer shows its source; AINGEL does not invent memories.",
   findMemory: "Where did I see this object?",
   getRoutines: "What do I need to do today?",
   getMessages: "What have people told me?",
@@ -651,24 +746,24 @@ const en: Record<keyof typeof es, string> = {
   lastReported: "The latest recorded observation says",
   evidenceMode: "Local saved-data lookup",
   seeIntro:
-    "Upload a photo and AINGEL tells you what's in it.",
+    "Describe an image with Meta Muse Spark 1.3 at the level of detail you choose, and keep asking about it.",
   syntheticOnly:
-    "",
+    "The included synthetic images are drawn by the server and show no real people. To test your own image in the private environment, confirm each submission and enable camera and Meta in Personalize. The server decides whether the test is allowed.",
   chooseImage: "Choose image",
-  useFixture: "Use sample image",
+  useFixture: "Use included synthetic image",
   syntheticConsent:
-    "",
+    "I confirm this image is synthetic and contains no personal information.",
   analyze: "Describe image",
   result: "Description",
-  mock: "Test mode",
-  meta: "Gemini",
+  mock: "Test mode: no real inference",
+  meta: "Actual Meta inference",
   latency: "API request time",
   speak: "Read aloud",
   stopSpeaking: "Stop reading",
   noVoice: "No voice for this language is available in the browser.",
   preview: "Selected image preview",
   activityNote:
-    "",
+    "Changes and access log. Does not contain memory or health-record text.",
   noActivity: "No events yet.",
   noAccess: "You do not have permission for this action.",
   errorGeneric:
@@ -682,12 +777,33 @@ const en: Record<keyof typeof es, string> = {
   errorTarget:
     "Account not found. Your family member must create their own account before being invited.",
   errorImage: "Use a valid JPEG, PNG or WebP image up to 5 MiB.",
-  errorMeta: "I couldn't analyse it. Try again.",
+  errorMeta: "Meta could not complete the analysis. Please try again.",
   errorPrivacy:
-    "I couldn't answer. Try again.",
+    "The server did not authorize this request. Check permissions in Personalize and the test confirmation, if applicable.",
   errorSession: "Your session does not allow this action. Sign in again.",
   errorFuture:
     "Observation time must be within the last 7 days and cannot be in the future.",
+  errorAdult:
+    "AINGEL is for adults only. This account must declare that it is 18 or older.",
+  errorTerritoryDeclare:
+    "Before using Meta's AI, say whether you are in one of the territories where Meta does not allow its service.",
+  errorTerritory:
+    "AINGEL cannot use Meta's AI from the territories where Meta does not allow its service.",
+  errorMinor:
+    "AINGEL does not support profiles for people under 18, not even with an adult's authorization.",
+  errorSubjectOnly:
+    "Only the person can decide about their own data, from their own account.",
+  errorLegalReview:
+    "This profile is awaiting legal review. Nothing is enabled until then.",
+  errorConsentCode:
+    "The code is not valid, was already used or has expired. Ask for a new code.",
+  errorNotPending: "This profile is no longer waiting for the person's decision.",
+  errorConsentsMoved:
+    "Authorizations are now decided by the person, one by one, in Personalize.",
+  errorConsentChanged:
+    "The authorization changed; the previous answer is not shown.",
+  errorSubjectConfirm: "First confirm whose profile this is.",
+  errorSubjectConfirmed: "Whose profile this is was already confirmed.",
 };
 export type Key = keyof typeof es;
 export type Locale = "es-EC" | "en-US";
