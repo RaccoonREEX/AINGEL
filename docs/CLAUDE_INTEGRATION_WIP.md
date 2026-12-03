@@ -41,7 +41,7 @@ This is not a release and must not be merged or deployed in its current state.
   locks. New migration `assistance.0004_agentpairing` is not applied in production.
 - Local isolated PostgreSQL 18 on loopback: 13 pairing/grant tests passed, including two simultaneous polls and
   exactly one token delivery. Its disposable test database was destroyed by Django and the isolated server was
-  stopped afterward. PostgreSQL 16 staging validation and production migration compatibility remain pending.
+  stopped afterward.
 - Web/extension gloss and grant checks: 11 passed, including refusal before provider access without consent and
   discarding a response when consent is revoked during the request. The extension route is not yet exposed.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
@@ -66,13 +66,12 @@ This is not a release and must not be merged or deployed in its current state.
   public tables, migration records, users and profiles matched production at verification. The disposable
   container and network were removed afterward; the backup remains. This checks restoration, not the new
   migrations or rollback after deploying; repeat a fresh backup immediately before any eventual deployment.
-- A separate empty synthetic PostgreSQL 16 container `aingel-claude-pg-20261203` was created on internal network
-  `aingel-claude-migrate-20261203`, with no published ports and tmpfs storage. A private read-only-code staging
-  checkout was prepared under `/opt/apps/aingel-private/claude-validation-20261203`. Edge's terminal page then
-  failed with an out-of-memory error while launching the migration command: its execution and result are unknown.
-  Reconnect, inspect the isolated container and its logs/status without touching production, complete the migration
-  test if necessary, and stop/remove only that disposable container and network when finished. The checkout is
-  separate from production. No real production data were loaded into the synthetic database.
+- PostgreSQL 16 isolated validation on commit `fc24d20`: all migrations applied on an empty synthetic database;
+  an independent migration from `care.0006` with a synthetic profile to the current heads preserved that profile,
+  set its subject status to pending and left recognition off. The 13 pairing/grant tests also passed, including
+  concurrent single-use polling. The test database container and internal network were stopped and removed; the
+  checkout under `/opt/apps/aingel-private/claude-validation-20261203` is separate from production. No production
+  data were used. This does not by itself prove rollback compatibility with the currently deployed application.
 
 ## Remaining work
 
