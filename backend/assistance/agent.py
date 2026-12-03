@@ -8,21 +8,24 @@ uses. Nothing else is collected: the agent only sends audio, text and screenshot
 import hashlib
 import os
 import secrets
+from datetime import timedelta
 
-from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
+from django.utils import timezone
 from rest_framework.decorators import api_view, authentication_classes, parser_classes, permission_classes, throttle_classes
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 from care.permissions import access
 
 from .companion import CompanionUnavailable, categorical_preferences
 from .conversation import APP_ACTIONS, MAX_TURN_CHARS, converse
-from .extension import ExtensionRate, ExtensionTokenAuthentication, make_token, profile_of
+from .extension import ExtensionRate, ExtensionTokenAuthentication, profile_of, token_for_grant
 from .locate import locate_object
+from .models import AgentPairing, ExtensionGrant
 from .scene import SceneUnavailable, describe_scene, normalize_image
 from .voice import MAX_TEXT, VoiceUnavailable, synthesize, voice_configured
 
@@ -36,6 +39,10 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 class PairingRate(AnonRateThrottle):
     scope = "pairing"
+
+
+class PairApprovalRate(UserRateThrottle):
+    scope = "pair_approval"
 
 
 def _hash(device_code):
@@ -71,32 +78,46 @@ def agent_config(request):
 @throttle_classes([PairingRate])
 def pair_start(request):
     device_code = secrets.token_urlsafe(32)
-    user_code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
     name = _clean_name(request.data.get("name") if isinstance(request.data, dict) else "")
-    cache.set(f"agent-pair:{user_code}", {"device": _hash(device_code), "name": name, "token": None}, PAIR_SECONDS)
-    cache.set(f"agent-device:{_hash(device_code)}", user_code, PAIR_SECONDS)
+    # Expired challenges contain no bearer token; cleaning only these avoids unbounded growth.
+    AgentPairing.objects.filter(expires_at__lte=timezone.now()).delete()
+    for _ in range(5):
+        user_code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+        try:
+            with transaction.atomic():
+                AgentPairing.objects.create(user_code=user_code, device_hash=_hash(device_code), device_name=name,
+                                            expires_at=timezone.now() + timedelta(seconds=PAIR_SECONDS))
+            break
+        except IntegrityError:
+            continue
+    else:
+        return Response({"error": "pairing_unavailable"}, status=503)
     return Response({"device_code": device_code, "user_code": user_code, "path": f"/?conectar={user_code}",
                      "interval": 2, "expires_in": PAIR_SECONDS})
 
 
 @api_view(["GET", "POST"])
+@throttle_classes([PairApprovalRate])
 def pair_approve(request):
     """Session (web app). GET: which computer asks; POST {code, profile}: connect it to that profile."""
     code = (request.query_params.get("code") if request.method == "GET" else (request.data.get("code") if isinstance(request.data, dict) else "")) or ""
     code = str(code).strip().upper()[:12]
-    entry = cache.get(f"agent-pair:{code}")
-    if not entry:
-        return Response({"error": "pairing_expired"}, status=404)
-    if request.method == "GET":
-        return Response({"name": entry["name"]})
-    profile_id = request.data.get("profile")
-    if not isinstance(profile_id, str):
-        return Response({"error": "profile_invalid"}, status=400)
-    profile = access(request.user, profile_id)
-    entry["token"] = make_token(request.user, profile)
-    entry["profile"] = {"name": profile.display_name, "locale": profile.locale}
-    cache.set(f"agent-pair:{code}", entry, PAIR_SECONDS)
-    return Response({"ok": True, "name": entry["name"]})
+    with transaction.atomic():
+        entry = AgentPairing.objects.select_for_update().filter(user_code=code, expires_at__gt=timezone.now(),
+                                                                consumed_at__isnull=True).first()
+        if not entry:
+            return Response({"error": "pairing_expired"}, status=404)
+        if request.method == "GET":
+            return Response({"name": entry.device_name})
+        if entry.grant_id is not None:
+            return Response({"error": "pairing_already_approved"}, status=409)
+        profile_id = request.data.get("profile")
+        if not isinstance(profile_id, str):
+            return Response({"error": "profile_invalid"}, status=400)
+        profile = access(request.user, profile_id)
+        entry.grant = ExtensionGrant.objects.create(user=request.user, profile=profile)
+        entry.save(update_fields=["grant"])
+        return Response({"ok": True, "name": entry.device_name})
 
 
 @api_view(["POST"])
@@ -107,14 +128,22 @@ def pair_poll(request):
     device_code = request.data.get("device_code") if isinstance(request.data, dict) else None
     if not isinstance(device_code, str) or len(device_code) > 100:
         return Response({"error": "pairing_invalid"}, status=400)
-    code = cache.get(f"agent-device:{_hash(device_code)}")
-    entry = cache.get(f"agent-pair:{code}") if code else None
-    if not entry or entry["device"] != _hash(device_code):
-        return Response({"error": "pairing_expired"}, status=404)
-    if not entry.get("token"):
-        return Response({"pending": True})
-    cache.delete_many([f"agent-pair:{code}", f"agent-device:{_hash(device_code)}"])
-    return Response({"token": entry["token"], **entry["profile"]})
+    with transaction.atomic():
+        entry = AgentPairing.objects.select_for_update().filter(device_hash=_hash(device_code),
+            expires_at__gt=timezone.now(), consumed_at__isnull=True).first()
+        if not entry:
+            return Response({"error": "pairing_expired"}, status=404)
+        if not entry.grant_id:
+            return Response({"pending": True})
+        grant = ExtensionGrant.objects.select_related("user", "profile").filter(pk=entry.grant_id, revoked_at__isnull=True,
+                                                                                user__is_active=True).first()
+        if not grant:
+            return Response({"error": "pairing_expired"}, status=404)
+        # Access could have changed after the person approved and before the agent polled.
+        profile = access(grant.user, grant.profile_id)
+        entry.consumed_at = timezone.now()
+        entry.save(update_fields=["consumed_at"])
+        return Response({"token": token_for_grant(grant), "name": profile.display_name, "locale": profile.locale})
 
 
 # ---------- What the agent uses after pairing (Bearer token, like the extension) ----------

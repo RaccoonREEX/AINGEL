@@ -20,9 +20,11 @@ This is not a release and must not be merged or deployed in its current state.
   the biometric switch is mistakenly enabled. These guards are intentionally stricter than the finished design.
 - Each Gemini HTTP retry reserves a separate call, and new endpoint throttle scopes now have configured rates.
 - Extension/desktop bearer tokens now have database-backed individual grants, expire after 30 days and are
-  rejected immediately after revocation or profile-access removal. The list/revoke view and agent routes are
-  not yet exposed: pairing still needs concurrency/security review, and the extension gloss route currently
-  fails closed until it is reconciled with the consent-aware implementation. Existing older tokens are rejected.
+  rejected immediately after revocation or profile-access removal. Pairing uses expiring database challenges,
+  atomic row locks, single approval and single token delivery, without storing bearer/device secrets. It limits
+  approval attempts and handles random-code collisions without overwriting another challenge. The list/revoke
+  view and agent routes are not exposed: PostgreSQL concurrency/security review and consent integration remain,
+  and extension gloss fails closed. Existing older tokens are rejected.
 - `assistance.test_integration_guards` verifies these two fail-closed behaviors.
 
 ## Verification performed
@@ -34,6 +36,9 @@ This is not a release and must not be merged or deployed in its current state.
   conversation and the new guard tests passed all 65 tests.
 - Extension grant lifecycle and fail-closed guards: 12 tests passed, including revocation, expiry,
   forgery, legacy tokens and loss of profile access; SQLite test database only.
+- Pairing, extension grants and provider/biometric guards: 16 checks passed on SQLite; row-lock concurrency
+  remains to be verified on PostgreSQL before use. New migration `assistance.0004_agentpairing` is not applied
+  in production.
 - Android `testDebugUnitTest lintDebug`: 85 unit tests passed; lint found 0 errors and 88 warnings. This is
   not a device or staging end-to-end test, and the conflicted Claude Android changes are not fully integrated.
 - Desktop core checks: 101 passed, including capture privacy; no backend was supplied, so server integration

@@ -194,6 +194,7 @@ REST_FRAMEWORK = {
         "face_scan": "12/min",
         "tts": "12/min",
         "pairing": "6/min",
+        "pair_approval": "10/min",
         "extension": "30/min",
         "transcribe": "12/min",
         "mfa": "6/min",

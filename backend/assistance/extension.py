@@ -28,9 +28,12 @@ AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/wav", "audio/mpeg", "audio/mp4"
 PREFIX = "Bearer aingel."
 
 
+def token_for_grant(grant):
+    return "aingel." + signing.dumps({"u": grant.user_id, "p": str(grant.profile_id), "g": str(grant.pk)}, salt=SALT, compress=True)
+
+
 def make_token(user, profile):
-    grant = ExtensionGrant.objects.create(user=user, profile=profile)
-    return "aingel." + signing.dumps({"u": user.pk, "p": str(profile.pk), "g": str(grant.pk)}, salt=SALT, compress=True)
+    return token_for_grant(ExtensionGrant.objects.create(user=user, profile=profile))
 
 
 class ExtensionTokenAuthentication(BaseAuthentication):

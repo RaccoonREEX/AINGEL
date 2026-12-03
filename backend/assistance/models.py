@@ -14,6 +14,17 @@ class ExtensionGrant(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
 
 
+class AgentPairing(models.Model):
+    """Short-lived pairing challenge; neither device secret nor bearer token is stored."""
+
+    user_code = models.CharField(max_length=6, unique=True)
+    device_hash = models.CharField(max_length=64, unique=True)
+    device_name = models.CharField(max_length=60)
+    expires_at = models.DateTimeField(db_index=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    grant = models.OneToOneField(ExtensionGrant, null=True, blank=True, on_delete=models.SET_NULL)
+
+
 class MetaUsage(models.Model):
     """One Meta call's token usage and latency, to follow the credit budget (assistance.usage). Never holds the
     request, the image, the answer or anything else the person sent or received."""
