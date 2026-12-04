@@ -18,6 +18,7 @@ from care.permissions import access
 from .companion import CompanionUnavailable
 from .gemini import AIUnavailable, ai_mode, generate
 from .gloss import MAX_TEXT, clean_vocabulary, gloss_for
+from .meta_quota import bind_account
 
 SALT = "aingel-extension"
 MAX_AGE = 180 * 24 * 3600
@@ -43,6 +44,7 @@ class ExtensionTokenAuthentication(BaseAuthentication):
         if not user:
             raise exceptions.AuthenticationFailed("extension_token_invalid")
         request.extension_profile = data.get("p")
+        bind_account(user)
         return (user, None)
 
     def authenticate_header(self, request):

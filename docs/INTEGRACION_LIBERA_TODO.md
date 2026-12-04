@@ -1,8 +1,20 @@
 # Integración «libera todo» (rama `claude/libera-todo`)
 
-Base: el trabajo de Claude (`83f4b0e`): acceso abierto, Gemini + ElevenLabs y AINGEL para Windows. La rama fusiona
-`origin/main` (`43eb0b0`, AINGEL 3.0, lo que corre en producción) con la estrategia `ours`, así que el historial
-de main queda unido y de main solo se trajo lo que no choca con el acceso abierto.
+Base: el trabajo de Claude (`83f4b0e`): acceso abierto, Gemini + ElevenLabs y AINGEL para Windows. Este árbol
+integra archivos seleccionados de `origin/main` (`43eb0b0`), pero esa rama aún no se ha fusionado en su historial.
+El árbol es candidato de trabajo y no se debe desplegar hasta completar las comprobaciones y la integración ordenada.
+
+## Cuotas para los proveedores actuales
+
+La cuota Redis conserva las claves globales anteriores y añade límites por cuenta; Gemini reserva por cada intento,
+ElevenLabs reserva por síntesis y Live reserva al abrir y periódicamente mientras envía contenido, con límites de
+flujo de audio y vídeo. Se niega la llamada en producción si falta la cuenta o Redis falla. Valores por cuenta:
+`AINGEL_PROVIDER_USER_LIMIT_PER_MINUTE` (5 por defecto) y `AINGEL_PROVIDER_USER_LIMIT_PER_DAY` (50 por defecto).
+Se preservan las variables globales `AINGEL_META_LIMIT_PER_MINUTE` y `AINGEL_META_LIMIT_PER_DAY` del servidor.
+
+**Pendiente:** las cuotas cuentan operaciones, no dólares facturados. Deben verificarse y configurarse los límites
+de gasto reales del proveedor y su comportamiento con Live antes de afirmar que existe un tope monetario. Falta
+probar Redis real, integración completa y despliegue de la versión exacta sin afectar otros servicios.
 
 ## Traído de main
 

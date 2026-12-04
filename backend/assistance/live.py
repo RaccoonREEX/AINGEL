@@ -70,6 +70,9 @@ class LiveConsumer(AsyncWebsocketConsumer):
         self.last_scan = 0.0
         self.user_at = 0.0      # last time the person was heard
         self.model_busy = False
+        self.quota_lock = asyncio.Lock()
+        self.audio_bytes = 0
+        self.last_video_at = 0.0
         user = self.scope.get("user")
         if not user or not user.is_authenticated or not user.is_active:
             await self.close(code=4401)
@@ -126,7 +129,10 @@ class LiveConsumer(AsyncWebsocketConsumer):
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not key:
             raise RuntimeError("ai_not_configured")
-        await sync_to_async(reserve_meta_call, thread_sensitive=False)()
+        await sync_to_async(reserve_meta_call, thread_sensitive=False)(account=self.scope["user"].pk)
+        self.quota_checked_at = time.monotonic()
+        self.audio_started_at = self.quota_checked_at
+        self.audio_bytes = 0
         upstream = await connect(URL + key, open_timeout=20, max_size=None, max_queue=64)
         await upstream.send(json.dumps(self.setup()))
         first = json.loads(await asyncio.wait_for(upstream.recv(), 20))
@@ -143,6 +149,10 @@ class LiveConsumer(AsyncWebsocketConsumer):
     async def receive(self, text_data=None, bytes_data=None):
         if bytes_data is not None:
             if self.upstream and 0 < len(bytes_data) <= 64_000:
+                self.audio_bytes += len(bytes_data)
+                if self.audio_bytes > 32_000 * (time.monotonic() - self.audio_started_at + 5):
+                    await self.end("audio_rate_exceeded")
+                    return
                 await self.forward({"realtimeInput": {"audio": {"data": base64.b64encode(bytes_data).decode("ascii"), "mimeType": "audio/pcm;rate=16000"}}})
             return
         try:
@@ -171,6 +181,9 @@ class LiveConsumer(AsyncWebsocketConsumer):
                 return
             await self.send_json({"type": "ready", "model": model()})
         elif kind == "video" and isinstance(msg.get("data"), str) and len(msg["data"]) <= MAX_FRAME:
+            if time.monotonic() - self.last_video_at < 0.5:
+                return
+            self.last_video_at = time.monotonic()
             self.frame = msg["data"]
             await self.forward({"realtimeInput": {"video": {"data": msg["data"], "mimeType": "image/jpeg"}}})
             if not self.scanning and time.monotonic() - self.last_scan >= SCAN_EVERY:
@@ -187,6 +200,14 @@ class LiveConsumer(AsyncWebsocketConsumer):
     async def forward(self, value):
         if not self.upstream:
             return
+        async with self.quota_lock:
+            if time.monotonic() - self.quota_checked_at >= 30:
+                try:
+                    await sync_to_async(reserve_meta_call, thread_sensitive=False)(account=self.scope["user"].pk)
+                except MetaQuotaError as error:
+                    await self.end(str(error))
+                    return
+                self.quota_checked_at = time.monotonic()
         try:
             await self.upstream.send(json.dumps(value))
         except ConnectionClosed:

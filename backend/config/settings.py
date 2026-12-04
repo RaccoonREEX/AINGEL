@@ -19,7 +19,10 @@ PRODUCTION = AINGEL_ENV == "production"
 try:
     AINGEL_META_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_META_LIMIT_PER_MINUTE", "120"))
     AINGEL_META_LIMIT_PER_DAY = int(os.environ.get("AINGEL_META_LIMIT_PER_DAY", "20000"))
-    if not 0 <= AINGEL_META_LIMIT_PER_MINUTE <= 100000 or not 0 <= AINGEL_META_LIMIT_PER_DAY <= 100000:
+    AINGEL_PROVIDER_USER_LIMIT_PER_MINUTE = int(os.environ.get("AINGEL_PROVIDER_USER_LIMIT_PER_MINUTE", "5"))
+    AINGEL_PROVIDER_USER_LIMIT_PER_DAY = int(os.environ.get("AINGEL_PROVIDER_USER_LIMIT_PER_DAY", "50"))
+    if any(not 0 <= v <= 100000 for v in (AINGEL_META_LIMIT_PER_MINUTE, AINGEL_META_LIMIT_PER_DAY,
+            AINGEL_PROVIDER_USER_LIMIT_PER_MINUTE, AINGEL_PROVIDER_USER_LIMIT_PER_DAY)):
         raise ValueError
 except ValueError:
     raise ImproperlyConfigured("Meta call limits must be integers between 0 and 100000") from None
@@ -97,6 +100,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "care.mfa.MFAEpochMiddleware",
+    "assistance.meta_quota.ProviderQuotaAccountMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 DATABASES = {

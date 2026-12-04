@@ -94,10 +94,6 @@ def generate(instructions, parts, max_output_tokens=800, web_search=False, funct
         tools.append({"functionDeclarations": declarations})
     if web_search:
         tools.append({"google_search": {}})
-    try:
-        reserve_meta_call()
-    except MetaQuotaError as error:
-        raise AIUnavailable(str(error)) from None
     started = time.monotonic()
     data = None
     # Some models refuse search + functions together: retry once with functions only.
@@ -110,7 +106,12 @@ def generate(instructions, parts, max_output_tokens=800, web_search=False, funct
                     payload["tools"] = attempt
                 if "2.5" not in model and "thinkingConfig" in config:
                     payload["generationConfig"] = {k: v for k, v in config.items() if k != "thinkingConfig"}
-                send = lambda: client.post(f"{BASE_URL}/{model}:generateContent", headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=payload)  # noqa: E731
+                def send():
+                    try:
+                        reserve_meta_call()
+                    except MetaQuotaError as error:
+                        raise AIUnavailable(str(error)) from None
+                    return client.post(f"{BASE_URL}/{model}:generateContent", headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=payload)
                 response = send()
                 if response.status_code in (500, 502, 503, 504):
                     # Gemini is briefly overloaded: one more try after a short pause.

@@ -17,7 +17,8 @@ from .scene import SceneUnavailable, describe_scene
 
 
 class QuotaAdmissionTests(SimpleTestCase):
-    @override_settings(PRODUCTION=True, AINGEL_META_LIMIT_PER_MINUTE=3, AINGEL_META_LIMIT_PER_DAY=8)
+    @override_settings(PRODUCTION=True, AINGEL_META_LIMIT_PER_MINUTE=3, AINGEL_META_LIMIT_PER_DAY=8,
+                       AINGEL_PROVIDER_USER_LIMIT_PER_MINUTE=2, AINGEL_PROVIDER_USER_LIMIT_PER_DAY=4)
     def test_shared_redis_admission_and_fail_closed(self):
         client = Mock()
         fake_cache = SimpleNamespace(
@@ -26,16 +27,27 @@ class QuotaAdmissionTests(SimpleTestCase):
         )
         with patch("assistance.meta_quota.caches", {"meta_quota": fake_cache}):
             client.eval.return_value = 1
-            reserve_meta_call()
+            reserve_meta_call(account=42)
             args = client.eval.call_args.args
-            self.assertEqual(args[1:6], (2, "prefix:aingel:meta-quota:minute", "prefix:aingel:meta-quota:day", 3, 8))
-            self.assertEqual(len(args[6]), 32)
-            client.eval.return_value = 0
-            with self.assertRaisesMessage(MetaQuotaError, "meta_quota_exceeded"):
-                reserve_meta_call()
+            self.assertEqual(args[1:10], (4, "prefix:aingel:meta-quota:minute", "prefix:aingel:meta-quota:day",
+                "prefix:aingel:meta-quota:account:42:minute", "prefix:aingel:meta-quota:account:42:day", 3, 8, 2, 4))
+            self.assertEqual(len(args[10]), 32)
+            client.eval.return_value = -2
+            with self.assertRaisesMessage(MetaQuotaError, "provider_account_quota_exceeded"):
+                reserve_meta_call(account=42)
+            client.eval.return_value = -1
+            with self.assertRaisesMessage(MetaQuotaError, "provider_quota_exceeded"):
+                reserve_meta_call(account=42)
             client.eval.side_effect = OSError("connection details must not be exposed")
-            with self.assertRaisesMessage(MetaQuotaError, "meta_quota_unavailable"):
+            with self.assertRaisesMessage(MetaQuotaError, "provider_quota_unavailable"):
+                reserve_meta_call(account=42)
+
+    @override_settings(PRODUCTION=True)
+    def test_missing_account_is_denied_before_redis(self):
+        with patch("assistance.meta_quota.caches") as cache_mock:
+            with self.assertRaisesMessage(MetaQuotaError, "provider_account_required"):
                 reserve_meta_call()
+            cache_mock.__getitem__.assert_not_called()
 
 
     @override_settings(PRODUCTION=False)

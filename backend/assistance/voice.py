@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from care.permissions import access
+from .meta_quota import MetaQuotaError, reserve_meta_call
 
 MAX_TEXT = 1200
 
@@ -52,6 +53,10 @@ class VoiceUnavailable(Exception):
 
 def synthesize(text, locale):
     """MP3 bytes of [text] in AINGEL's ElevenLabs voice."""
+    try:
+        reserve_meta_call()
+    except MetaQuotaError as error:
+        raise VoiceUnavailable(str(error)) from None
     voice = os.environ["ELEVENLABS_VOICE_ID"].strip()
     model = os.environ.get("ELEVENLABS_MODEL", "").strip() or "eleven_flash_v2_5"
     try:
