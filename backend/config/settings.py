@@ -166,6 +166,7 @@ REST_FRAMEWORK = {
         "face_scan": "240/min",
         "mfa": "6/min",
         "sign": "30/min",
+        "sign_feedback": "12/hour",
         "chat": "6/min",
         "conversation": "30/min",
         "tts": "60/min",

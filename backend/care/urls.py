@@ -1,6 +1,7 @@
 from django.urls import path
 
-from . import auth, views, mfa, faces, knowledge, signs, people
+from . import auth, views, mfa, faces, knowledge, signs, people, sign_registry
+from assistance.sign_recognition import recognize_signs
 from assistance.companion import chat
 from assistance.conversation import conversation
 from assistance.gloss import gloss
@@ -28,6 +29,9 @@ urlpatterns = [
     path("profiles/<uuid:profile_id>/signs/catalog/", signs.catalog),
     path("profiles/<uuid:profile_id>/signs/lookup/", signs.lookup),
     path("profiles/<uuid:profile_id>/signs/gloss/", gloss),
+    path("profiles/<uuid:profile_id>/signs/recognize/", recognize_signs),
+    path("signs/registry/", sign_registry.registry),
+    path("signs/feedback/", sign_registry.feedback),
     path("profiles/<uuid:profile_id>/voice/", speak),
     path("profiles/<uuid:profile_id>/transcribe/", transcribe),
     path("auth/extension-token/", extension_token),
