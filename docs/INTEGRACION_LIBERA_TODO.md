@@ -13,8 +13,8 @@ flujo de audio y vídeo. Se niega la llamada en producción si falta la cuenta o
 Se preservan las variables globales `AINGEL_META_LIMIT_PER_MINUTE` y `AINGEL_META_LIMIT_PER_DAY` del servidor.
 
 **Pendiente:** las cuotas cuentan operaciones, no dólares facturados. Deben verificarse y configurarse los límites
-de gasto reales del proveedor y su comportamiento con Live antes de afirmar que existe un tope monetario. Falta
-probar Redis real, integración completa y despliegue de la versión exacta sin afectar otros servicios.
+de gasto reales del proveedor y su comportamiento con Live antes de afirmar que existe un tope monetario. Redis 7
+aislado superó concurrencia, separación por cuenta y fallo de conexión. Falta integración completa y despliegue.
 
 ## Traído de main
 
@@ -41,7 +41,8 @@ probar Redis real, integración completa y despliegue de la versión exacta sin 
 - Consentimientos por finalidad, declaración de adulto, territorios restringidos y cuotas/acceso de Meta. Las tablas
   existen, pero no se piden ni se consultan.
 - Proveedores Meta: se mantienen Gemini y ElevenLabs.
-- AINGEL Desktop (.NET), reemplazado por AINGEL para Windows (`agent/`).
+- Se recuperó el código de AINGEL Desktop (.NET), pero todavía no es compatible con todos los endpoints de esta rama:
+  visión profunda y documentos de la versión anterior no están presentes. No debe distribuirse como probado.
 - Documentos de main (su `PageView` choca con el de esta rama) y el registro de señas revisadas.
 - `Caddyfile.example`: el cambio solo quita la cabecera de país usada por territorios.
 

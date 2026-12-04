@@ -208,6 +208,8 @@ class LiveConsumer(AsyncWebsocketConsumer):
                     await self.end(str(error))
                     return
                 self.quota_checked_at = time.monotonic()
+        if not self.upstream:
+            return
         try:
             await self.upstream.send(json.dumps(value))
         except ConnectionClosed:
