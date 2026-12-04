@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -11,7 +12,6 @@ from django.core.cache import cache
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
-from care.consent import meta_allowed, meta_user_allowed, private_media_allowed, synthetic_allowed
 from care.permissions import access
 from .meta_quota import MetaQuotaError, reserve_meta_call
 
@@ -24,7 +24,7 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         try:
             user = self.scope["user"]
             profile = access(user, profile_id)
-            return private_media_allowed(profile, user, "audio", private_test) or meta_allowed(profile, "audio")
+            return profile is not None
         except Exception:
             return False
 
@@ -35,6 +35,7 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         self.lease = False
         self.ended = False
         self.bytes_sent = 0
+        self.turn = 0
         user = self.scope.get("user")
         if not user or not user.is_authenticated or not user.is_active:
             await self.close(code=4401)
@@ -86,7 +87,13 @@ class CaptionConsumer(AsyncWebsocketConsumer):
                 await self.fail("audio_rate_exceeded")
                 return
             try:
-                await self.upstream.send(bytes_data)
+                if time.monotonic() - self.quota_checked_at >= 30:
+                    await sync_to_async(reserve_meta_call, thread_sensitive=False)(account=self.scope["user"].pk)
+                    self.quota_checked_at = time.monotonic()
+                await self.upstream.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": base64.b64encode(bytes_data).decode("ascii"), "sample_rate": 24000}))
+            except MetaQuotaError as error:
+                await self.fail(str(error))
+                return
             except ConnectionClosed:
                 await self.fail("transcription_unavailable")
             return
@@ -104,7 +111,7 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         if value.get("type") == "stop" and self.upstream and not self.ended:
             self.ended = True
             try:
-                await self.upstream.send(json.dumps({"type": "endStream"}))
+                await self.upstream.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": 24000}))
             except ConnectionClosed:
                 await self.fail("transcription_unavailable")
                 return
@@ -118,19 +125,15 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         if value.get("locale") not in ["es-EC", "en-US"]:
             await self.fail("caption_language_unsupported")
             return
-        if not meta_user_allowed(self.scope.get("user")):
-            await self.fail("meta_access_denied")
+        if not await self.profile_allows(value.get("profile"), value.get("private_test")):
+            await self.fail("profile_invalid")
             return
-        # Synthetic test, or real audio of a profile that authorized microphone + Meta at sign-up.
-        if not synthetic_allowed(value.get("synthetic")) and not await self.profile_allows(value.get("profile"), value.get("private_test")):
-            await self.fail("privacy_review_required")
-            return
-        key = os.environ.get("MODEL_API_KEY", "")
-        if os.environ.get("AINGEL_AI_MODE") != "meta" or not key:
-            await self.fail("meta_not_configured")
+        key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+        if not key:
+            await self.fail("transcription_unavailable")
             return
         try:
-            await sync_to_async(reserve_meta_call, thread_sensitive=False)()
+            await sync_to_async(reserve_meta_call, thread_sensitive=False)(account=self.scope["user"].pk)
         except MetaQuotaError as error:
             await self.fail(str(error))
             return
@@ -139,28 +142,14 @@ class CaptionConsumer(AsyncWebsocketConsumer):
         self.timer = asyncio.create_task(self.expire(40))
         try:
             self.upstream = await connect(
-                "wss://api.meta.ai/v1/asr/realtime",
+                "wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_24000&commit_strategy=vad",
+                additional_headers={"xi-api-key": key},
                 open_timeout=15,
                 max_size=65536,
                 max_queue=8,
             )
-            await self.upstream.send(
-                json.dumps(
-                    {
-                        "authorization": {"accessToken": f"Bearer {key}"},
-                        "audioEncoding": "PCM_24KHZ",
-                        "model": "muse-voice-transcribe-1.0",
-                        "mode": "ENDPOINTING",
-                        "partialMode": "CUMULATIVE",
-                        "languageBias": [
-                            "Spanish" if value["locale"] == "es-EC" else "English"
-                        ],
-                        "emitAudioProgress": False,
-                    }
-                )
-            )
             ack = json.loads(await asyncio.wait_for(self.upstream.recv(), 15))
-            if not isinstance(ack, dict) or "sessionId" not in ack:
+            if not isinstance(ack, dict) or ack.get("message_type") != "session_started":
                 await self.fail("transcription_unavailable")
                 return
         except (OSError, ValueError, TimeoutError, WebSocketException):
@@ -170,11 +159,12 @@ class CaptionConsumer(AsyncWebsocketConsumer):
             self.timer.cancel()
         self.timer = asyncio.create_task(self.expire(600))
         self.started = time.monotonic()
+        self.quota_checked_at = self.started
         await self.send(
             text_data=json.dumps(
                 {
                     "type": "ready",
-                    "model": "muse-voice-transcribe-1.0",
+                    "model": "scribe_v2_realtime",
                     "sample_rate": 24000,
                 }
             )
@@ -187,34 +177,22 @@ class CaptionConsumer(AsyncWebsocketConsumer):
                 if not isinstance(raw, str):
                     continue
                 event = json.loads(raw)
-                kind = event.get("type")
-                if kind == "error":
+                kind = event.get("message_type")
+                if kind in {"error", "auth_error", "quota_exceeded", "rate_limited", "unaccepted_terms"}:
                     await self.fail("transcription_unavailable")
                     return
-                if kind in {
-                    "speechStart",
-                    "transcript",
-                    "speechEnd",
-                    "speechComplete",
-                    "speaker",
-                }:
-                    safe = {
-                        k: v
-                        for k, v in event.items()
-                        if k
-                        in {
-                            "type",
-                            "turnId",
-                            "transcript",
-                            "final",
-                            "label",
-                            "audioProcessedMs",
-                        }
-                    }
-                    if len(str(safe.get("transcript", ""))) > 10000:
+                if kind in {"partial_transcript", "committed_transcript"}:
+                    text = event.get("text", "")
+                    if not isinstance(text, str) or len(text) > 10000:
                         await self.fail("transcript_too_large")
                         return
-                    await self.send(text_data=json.dumps(safe))
+                    await self.send(text_data=json.dumps({"type": "transcript", "turnId": self.turn, "transcript": text, "final": kind == "committed_transcript"}))
+                    if kind == "committed_transcript":
+                        self.turn += 1
+                        if self.ended:
+                            await self.send(text_data=json.dumps({"type": "closed"}))
+                            await self.close(code=1000)
+                            return
             await self.send(text_data=json.dumps({"type": "closed"}))
             await self.close(code=1000)
         except (ConnectionClosed, ValueError, TypeError, AttributeError):

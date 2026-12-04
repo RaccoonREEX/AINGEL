@@ -224,7 +224,7 @@ static class Program
         {
             // Test G only: the server runs in Meta mode with the private test for this local profile's own audio, so
             // the synthetic-fixture checks below do not apply.
-            var finals = await AudioChecks.SyntheticMeeting(api, profile, privateTest: true, MeetingScript);
+            var finals = await AudioChecks.SyntheticMeeting(api, profile, privateTest: false, MeetingScript);
             Console.WriteLine("captions: " + string.Join(" | ", finals));
             Check(finals.Count > 0, "synthetic meeting captioned");
             await api.Logout();

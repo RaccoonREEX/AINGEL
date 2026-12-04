@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 from unittest.mock import AsyncMock, patch
@@ -22,7 +23,7 @@ class FakeMeta:
         self.sent.append(value)
 
     async def recv(self):
-        return json.dumps({"sessionId": "synthetic-session"})
+        return json.dumps({"message_type": "session_started", "session_id": "synthetic-session"})
 
     def __aiter__(self):
         return self
@@ -68,9 +69,7 @@ class CaptionTests(TransactionTestCase):
     @patch.dict(
         os.environ,
         {
-            "AINGEL_AI_MODE": "meta",
-            "MODEL_API_KEY": "synthetic-key",
-            "AINGEL_SYNTHETIC_TESTS_ONLY": "1",
+            "ELEVENLABS_API_KEY": "synthetic-key",
         },
     )
     async def test_meta_handshake_pcm_forwarding_and_partial_events(self):
@@ -79,23 +78,15 @@ class CaptionTests(TransactionTestCase):
             ws = self.socket()
             self.assertTrue((await ws.connect())[0])
             await ws.send_json_to(
-                {"type": "start", "locale": "es-EC", "synthetic": True}
+                {"type": "start", "locale": "es-EC", "profile": str(self.profile.pk)}
             )
             self.assertEqual((await ws.receive_json_from())["type"], "ready")
-            handshake = json.loads(meta.sent[0])
-            self.assertEqual(
-                handshake["authorization"]["accessToken"], "Bearer synthetic-key"
-            )
-            self.assertEqual(handshake["audioEncoding"], "PCM_24KHZ")
             await ws.send_to(bytes_data=b"\x00\x00" * 1920)
-            await meta.queue.put(json.dumps({"type": "speechStart", "turnId": 1}))
-            self.assertEqual((await ws.receive_json_from())["turnId"], 1)
             await meta.queue.put(
                 json.dumps(
                     {
-                        "type": "transcript",
-                        "transcript": "Synthetic sentence",
-                        "final": False,
+                        "message_type": "partial_transcript",
+                        "text": "Synthetic sentence",
                     }
                 )
             )
@@ -103,22 +94,24 @@ class CaptionTests(TransactionTestCase):
                 (await ws.receive_json_from())["transcript"], "Synthetic sentence"
             )
             await ws.send_json_to({"type": "stop"})
+            for _ in range(100):
+                if meta.sent and json.loads(meta.sent[-1]).get("commit"):
+                    break
+                await asyncio.sleep(0.01)
             await meta.queue.put(
                 json.dumps(
                     {
-                        "type": "speechComplete",
-                        "turnId": 1,
-                        "transcript": "Synthetic sentence.",
+                        "message_type": "committed_transcript",
+                        "text": "Synthetic sentence.",
                     }
                 )
             )
-            self.assertEqual((await ws.receive_json_from())["type"], "speechComplete")
-            await meta.queue.put(None)
+            self.assertTrue((await ws.receive_json_from())["final"])
             self.assertEqual((await ws.receive_json_from())["type"], "closed")
             await ws.disconnect()
             self.assertTrue(meta.closed)
-            self.assertIn(b"\x00\x00" * 1920, meta.sent)
-            self.assertEqual(json.loads(meta.sent[-1]), {"type": "endStream"})
+            self.assertEqual(base64.b64decode(json.loads(meta.sent[0])["audio_base_64"]), b"\x00\x00" * 1920)
+            self.assertTrue(json.loads(meta.sent[-1])["commit"])
 
     async def test_unsupported_language_rejected(self):
         ws = self.socket()
