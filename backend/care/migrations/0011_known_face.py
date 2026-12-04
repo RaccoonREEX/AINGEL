@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('care', '0006_profile_consents'),
+        ('care', '0010_account_territory'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -22,6 +22,13 @@ class Profile(models.Model):
     face_recognition_enabled = models.BooleanField(default=False)
     # Authorizations given at sign-up (care.consent): camera, microphone, meta_data + version, time, who.
     consents = models.JSONField(default=dict, blank=True)
+    # Columns from AINGEL 3.0 (migration 0007_subject_consent), kept so the production database stays compatible.
+    # Open access: nothing reads them to block a function.
+    subject_status = models.CharField(max_length=30, default="pending_confirmation", db_default="pending_confirmation")
+    subject_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="subject_profiles"
+    )
+    consent_epoch = models.PositiveIntegerField(default=0, db_default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -180,3 +187,59 @@ class KnownFace(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+# ---------- Tables from AINGEL 3.0 (migrations 0007-0010), kept as history in the production database ----------
+# Open access: AINGEL no longer asks for these declarations or consents before using a function.
+
+
+class AccountPolicy(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="aingel_policy")
+    adult_declared_at = models.DateTimeField(null=True, blank=True)
+    terms_version = models.CharField(max_length=20, blank=True)
+    declaration = models.CharField(max_length=30, default="self_declaration")
+    speech_service_accepted_at = models.DateTimeField(null=True, blank=True)
+    speech_service_version = models.CharField(max_length=20, blank=True, default="", db_default="")
+    territory = models.CharField(max_length=20, blank=True, default="", db_default="")
+    territory_version = models.CharField(max_length=20, blank=True, default="", db_default="")
+    territory_declared_at = models.DateTimeField(null=True, blank=True)
+
+
+class ConsentGrant(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="consent_grants")
+    purpose = models.CharField(max_length=40)
+    status = models.CharField(max_length=20)
+    version = models.CharField(max_length=20)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    method = models.CharField(max_length=30, default="own_account")
+    decided_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["profile", "purpose", "decided_at"])]
+
+
+class SubjectInvite(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="subject_invites")
+    code_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+
+
+class SignFeedback(models.Model):
+    VERDICTS = [("correct", "correct"), ("incorrect", "incorrect"), ("unclear", "unclear"), ("regional_variant", "regional_variant")]
+    ROLES = [("deaf_signer", "deaf_signer"), ("interpreter", "interpreter"), ("hearing_signer", "hearing_signer"),
+             ("learner", "learner"), ("other", "other")]
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    sign = models.CharField(max_length=40)
+    language = models.CharField(max_length=10, default="lsec")
+    fingerprint = models.CharField(max_length=64, blank=True)
+    verdict = models.CharField(max_length=20, choices=VERDICTS)
+    role = models.CharField(max_length=20, choices=ROLES)
+    region = models.CharField(max_length=100, blank=True)
+    comment = models.CharField(max_length=500, blank=True)

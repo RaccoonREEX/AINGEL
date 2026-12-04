@@ -79,4 +79,10 @@ Se preparó un subconjunto local de 30 anotaciones de validación VizWiz (CC BY 
 
 [Conocimiento y lengua de señas](docs/KNOWLEDGE_AND_SIGNS.md) · [Arquitectura](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Privacidad](docs/PRIVACY.md) · [2FA y rostros](docs/SECURITY_AND_FAMILY.md) · [Datasets](docs/DATASET_RESEARCH.md) · [Accesibilidad](docs/ACCESSIBILITY.md) · [Idiomas](docs/LOCALIZATION.md) · [Reglas](docs/HACKATHON_RULES.md) · [Despliegue](docs/DEPLOYMENT.md) · [Halo futuro](docs/HALO_VISION.md).
 
-Existe un APK debug nativo con cámara, audio, sesión, MFA, círculo y reconocimiento familiar conectados al backend. [Instalación y pruebas Android](docs/ANDROID_TESTING.md). Instalado y arrancado en Samsung SM-F721B/Android 16; falta validar cámara, micrófono y precisión con familiares. No hay dominio público, notificaciones en segundo plano, traducción a lengua de señas ni validación de precisión facial con familiares reales. Halo es un concepto futuro. La selección de licencia del proyecto y revisión completa de avisos de terceros quedan pendientes antes de publicar.
+Existe un APK debug nativo con cámara, audio, sesión, MFA, círculo y reconocimiento familiar conectados al backend. [Instalación y pruebas Android](docs/ANDROID_TESTING.md). Instalado y arrancado en Samsung SM-F721B/Android 16; falta validar cámara, micrófono y precisión con familiares. No hay dominio público, notificaciones en segundo plano, traducción a lengua de señas ni validación de precisión facial con familiares reales. Halo es un concepto futuro.
+
+## Licencia
+
+**Copyright © 2026 David Iarrael Pinargote Valverde. Todos los derechos reservados.**
+
+El código es visible para evaluación; **no es código abierto**. Copiar, modificar, redistribuir o usar AINGEL con fines comerciales requiere permiso por escrito. Siguen vigentes la licencia otorgada a los organizadores del hackathon según sus Reglas Oficiales y las licencias de los componentes de terceros. Ver [LICENSE](LICENSE). Permisos comerciales: **dpinargote@mapatechstudio.com**.

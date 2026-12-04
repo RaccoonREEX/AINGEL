@@ -1,0 +1,126 @@
+AINGEL — Proprietary Software License
+Source Available for Evaluation — All Rights Reserved
+
+Copyright © 2026 David Iarrael Pinargote Valverde. All rights reserved.
+
+Version 1.0 — 2 November 2026
+
+1. Ownership and intellectual property
+
+AINGEL (Adaptive Intelligence for Navigation, Guidance & Everyday Living) is a proprietary software project
+developed under the direction of David Iarrael Pinargote Valverde, an individual residing in Quito, Ecuador.
+
+All rights in the original source code, documentation, original interface designs, software architecture, original
+visual assets, animations and other original materials of AINGEL are reserved by the copyright holder, to the extent
+such rights are owned by the copyright holder under applicable law.
+
+This license does not transfer ownership or grant any commercial license to third parties.
+
+2. Permission for evaluation
+
+Permission is granted to view, inspect, study, build and run AINGEL solely for private, non-commercial evaluation,
+including evaluation in connection with the Meta Global AI Developer Hackathon 2026.
+
+This permission does not include authorization to distribute the software, offer services based on it, or
+commercially exploit the source code.
+
+Nothing in this license restricts actions expressly permitted by GitHub's Terms of Service, including viewing and
+forking public repositories through GitHub's authorized features, or rights that cannot legally be restricted.
+
+3. Commercial use and restrictions
+
+Without prior written authorization from David Iarrael Pinargote Valverde, no person or organization may:
+
+- Reproduce, redistribute or publish AINGEL outside the expressly permitted evaluation activities.
+- Modify or create derivative works of the proprietary portions for purposes other than private evaluation.
+- Sell, sublicense, rent, transfer or commercially distribute AINGEL.
+- Incorporate AINGEL's proprietary code into other commercial products or services.
+- Operate a commercial service based on AINGEL, including a hosted or SaaS offering.
+- Remove or misrepresent copyright, license or attribution notices.
+
+All commercial use of AINGEL's proprietary materials requires prior written authorization from the copyright holder.
+
+Commercial licenses, enterprise agreements, distribution arrangements, partnerships and assignments of
+intellectual property rights may be negotiated separately.
+
+4. Hackathon participation
+
+AINGEL is submitted to the Meta Global AI Developer Hackathon 2026 subject to the event's applicable Official Rules.
+
+Any rights granted to Meta, Cerebral Valley or other authorized organizers through the submission are governed by
+those Official Rules and are not restricted by this license.
+
+This license does not itself assign ownership of AINGEL to the event organizers.
+
+5. Brand and visual identity
+
+The name AINGEL, its logo, isotype, original visual identity, original graphical designs and original character
+assets are reserved to their respective rights holder to the extent applicable.
+
+No permission is granted to use these assets for commercial branding, endorsement or marketing without prior
+written authorization, except for accurate identification of the project and other legally permitted uses.
+
+This provision does not represent a claim that any trademark has been registered.
+
+6. Third-party software and components
+
+AINGEL incorporates or interacts with third-party software, frameworks, fonts, libraries, datasets and artificial
+intelligence services.
+
+These components remain subject to their respective licenses and terms.
+
+Relevant dependencies and resources include:
+
+- Meta Model API and supported Meta models.
+- Thinking Orbs, under the MIT License.
+- React and Three.js, under their applicable MIT licenses.
+- AndroidX and other Android libraries, under their respective licenses.
+- Montserrat, under the SIL Open Font License.
+- Additional dependencies and resources identified in the project's third-party notices.
+
+The proprietary restrictions of this license do not override permissions granted by third-party licenses or apply
+to independently licensed third-party materials.
+
+See THIRD_PARTY_NOTICES.md, docs/THIRD_PARTY_INVENTORY.md, docs/THIRD_PARTY_NOTICES.md and docs/licenses/.
+
+7. Warranty and liability
+
+AINGEL is provided "AS IS", without warranties of any kind, express or implied, to the maximum extent permitted
+by applicable law.
+
+The copyright holder makes no guarantee of uninterrupted operation, accuracy, fitness for a particular purpose
+or non-infringement.
+
+AINGEL is an accessibility assistance tool, not a medical device. It does not provide medical diagnoses and does
+not guarantee the safety of an environment, location or route.
+
+Liability is limited or excluded only to the extent permitted by applicable law.
+
+8. Termination
+
+The evaluation permissions granted under Section 2 terminate upon material violation of this license, subject
+to applicable law.
+
+Termination does not affect rights independently granted under third-party licenses or the event's applicable
+Official Rules.
+
+9. Governing law and jurisdiction
+
+This license is intended to be governed by the laws of the Republic of Ecuador.
+
+Subject to mandatory applicable legal provisions and any enforceable agreement between the parties, disputes
+arising from this license shall be submitted to the competent courts of Quito, Ecuador.
+
+10. Licensing and commercial inquiries
+
+For requests involving commercial licensing, enterprise use, partnerships, distribution or acquisition of AINGEL,
+contact:
+
+Copyright holder: David Iarrael Pinargote Valverde
+Email: dpinargote@mapatechstudio.com
+Location: Quito, Ecuador
+
+Any authorization for commercial exploitation must be granted in writing by the copyright holder or an expressly
+authorized representative.
+
+© 2026 David Iarrael Pinargote Valverde. All rights reserved.
